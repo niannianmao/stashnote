@@ -1,3 +1,4 @@
+import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Credential, Lang, Theme } from './types';
 import { translate, type TranslationKey } from './i18n';
 
@@ -78,6 +79,24 @@ export const initialTheme = (): Theme =>
   localStorage.getItem('stashnote-theme') === 'dark' ? 'dark' : 'light';
 
 export const makeTranslator = (lang: Lang) => (key: TranslationKey) => translate(lang, key);
+
+export const notePreview = (payload: Record<string, unknown>) => {
+  const text = str(payload, 'text').trim();
+  if (text) return text.replace(/\s+/g, ' ');
+  const html = str(payload, 'html');
+  return html ? htmlToText(html).replace(/\s+/g, ' ') : '';
+};
+
+export async function openExternalUrl(rawUrl: string): Promise<void> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return;
+  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    await openUrl(normalized);
+  } catch {
+    window.open(normalized, '_blank', 'noopener,noreferrer');
+  }
+}
 
 export const formatDate = (timestamp: number) =>
   new Date(timestamp * 1000).toLocaleString(langFromLocale(), {

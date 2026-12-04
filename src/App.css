@@ -42,7 +42,7 @@
   --toast-bg: #e6e8eb;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 body { margin: 0; background: var(--page-bg); color: var(--text-main); }
 button, input, textarea, select { font: inherit; color: inherit; }
 button {
@@ -65,7 +65,7 @@ input, textarea, select {
   outline: none;
 }
 input:focus, textarea:focus { border-color: var(--accent); }
-#root { height: 100vh; }
+#root { height: 100vh; height: 100dvh; }
 
 .account-card { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); padding: 12px 14px; width: 100%; }
 .account-card.compact { border: none; border-radius: 0; background: transparent; padding: 0 12px 12px 42px; }

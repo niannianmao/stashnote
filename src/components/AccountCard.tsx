@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Copy, ExternalLink, Eye, EyeOff } from 'lucide-react';
-import { copyText, getCredentials, str } from '../shared';
+import { copyText, getCredentials, openExternalUrl, str } from '../shared';
 import type { TranslationKey } from '../i18n';
 import type { StashRecord } from '../types';
 
@@ -9,9 +9,10 @@ interface Props {
   t: (key: TranslationKey) => string;
   onCopied: (text: string) => void;
   compact?: boolean;
+  hideHeader?: boolean;
 }
 
-export function AccountCard({ record, t, onCopied, compact = false }: Props) {
+export function AccountCard({ record, t, onCopied, compact = false, hideHeader = false }: Props) {
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const credentials = getCredentials(record.payload);
   const url = str(record.payload, 'url');
@@ -25,22 +26,24 @@ export function AccountCard({ record, t, onCopied, compact = false }: Props) {
 
   const openUrl = () => {
     if (!url) return;
-    window.open(url, '_blank');
+    void openExternalUrl(url);
   };
 
   return (
     <div className={`account-card ${compact ? 'compact' : ''}`}>
-      <div className="account-card-head">
-        <div>
-          <div className="account-card-title">{site || t('untitled')}</div>
-          {url && (
-            <button className="account-url" onClick={(e) => { e.stopPropagation(); openUrl(); }}>
-              {url}<ExternalLink size={11} />
-            </button>
-          )}
+      {!hideHeader && (
+        <div className="account-card-head">
+          <div>
+            <div className="account-card-title">{site || t('untitled')}</div>
+            {url && (
+              <button className="account-url" onClick={(e) => { e.stopPropagation(); openUrl(); }}>
+                {url}<ExternalLink size={11} />
+              </button>
+            )}
+          </div>
+          <span className="account-count">{credentials.length}</span>
         </div>
-        <span className="account-count">{credentials.length}</span>
-      </div>
+      )}
       <div className="account-card-body">
         {credentials.map((cred, index) => (
           <div className="account-credential" key={index}>
