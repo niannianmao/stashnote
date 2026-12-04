@@ -6,16 +6,18 @@ import {
   ArrowLeft, AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp,
   Copy, Download, ExternalLink, Eye, EyeOff, Home, Info, Moon,
   MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
-  Settings as SettingsIcon, Sun, Trash2, Upload, X,
+  Settings as SettingsIcon, Sun, Trash2, Upload, X, Cloud, RefreshCw,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
 import { TypeIcon } from '../components/TypeIcon';
 import {
-  arr, base64ToBytes, bytesToBase64, copyText, formatDate, getCredentials,
-  makeTranslator, newCredential, notePreview, openExternalUrl, str,
+  arr, base64ToBytes, bytesToBase64, copyText, EMPTY_SYNC, formatDate, getCredentials,
+  makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
-import type { Lang, RecordInput, RecordType, StashRecord, Stats, Theme } from '../types';
+import type {
+  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, Theme,
+} from '../types';
 import './mobile.css';
 
 type Tab = 'home' | 'settings';
@@ -164,6 +166,154 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
   }, [filter, query, notify]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  const [syncForm, setSyncForm] = useState<SyncSettings>(EMPTY_SYNC);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [conflict, setConflict] = useState<{
+    preview: SyncPreview;
+    choices: Record<string, string>;
+  } | null>(null);
+
+  const loadSync = useCallback(async () => {
+    try {
+      const [form, status] = await Promise.all([api.getSyncSettings(), api.getSyncStatus()]);
+      setSyncForm(normalizeSync(form));
+      setSyncStatus(status);
+    } catch {
+      /* 未配置时忽略 */
+    }
+  }, []);
+
+  const refreshSyncStatus = useCallback(async () => {
+    try {
+      const next = await api.getSyncStatus();
+      setSyncStatus((prev) => (
+        prev
+        && prev.status === next.status
+        && prev.last_sync_at === next.last_sync_at
+        && prev.record_count === next.record_count
+        && prev.last_error === next.last_error
+        && prev.configured === next.configured
+        && prev.auto_push === next.auto_push
+        && prev.pending === next.pending
+          ? prev
+          : next
+      ));
+    } catch {
+      /* 忽略 */
+    }
+  }, []);
+
+  // 只轮询状态，不动表单，避免把正在输入的内容刷掉。
+  useEffect(() => {
+    if (tab !== 'settings') return;
+    void loadSync();
+    const timer = window.setInterval(() => {
+      void refreshSyncStatus();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [tab, loadSync, refreshSyncStatus]);
+
+  const patchSync = useCallback((patch: Partial<SyncSettings>) => {
+    setSyncForm((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const persistSync = useCallback(async (next: SyncSettings) => {
+    await api.saveSyncSettings(next);
+    setSyncStatus(await api.getSyncStatus());
+  }, []);
+
+  const runSyncTest = useCallback(async () => {
+    setSyncBusy(true);
+    try {
+      await persistSync(syncForm);
+      const info = await api.testSyncConnection(syncForm);
+      notify(
+        info.exists
+          ? `${t('syncConnected')} · ${info.record_count} ${t('records')}`
+          : t('syncRemoteEmpty'),
+      );
+    } catch (e) {
+      notify(String(e), true);
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncForm, persistSync, notify, t]);
+
+  const pushNow = useCallback(async () => {
+    setSyncBusy(true);
+    try {
+      await persistSync(syncForm);
+      const out = await api.syncPushNow();
+      if (!out.pushed && out.conflicts > 0) notify(t('syncConflictPending'), true);
+      else notify(t('syncPushed'));
+      await loadSync();
+    } catch (e) {
+      notify(String(e), true);
+      await loadSync();
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncForm, persistSync, notify, t, loadSync]);
+
+  const applyPull = useCallback(async (resolutions: { id: string; choice: string }[]) => {
+    try {
+      const res = await api.cloudPull(resolutions);
+      notify(`${t('syncIdle')} · +${res.added} ~${res.updated}`);
+      await refresh();
+      await loadSync();
+    } catch (e) {
+      notify(String(e), true);
+      await loadSync();
+    }
+  }, [notify, t, refresh, loadSync]);
+
+  const startPull = useCallback(async () => {
+    setSyncBusy(true);
+    try {
+      await persistSync(syncForm);
+      const preview = await api.cloudPreview();
+      if (preview.conflicts.length > 0) {
+        const choices: Record<string, string> = {};
+        for (const c of preview.conflicts) choices[c.id] = 'remote';
+        setConflict({ preview, choices });
+      } else {
+        setConfirm({
+          title: t('syncPull'),
+          message: `${t('syncAdded')} ${preview.added} · ${t('syncUpdated')} ${preview.updated} · ${t('syncUnchanged')} ${preview.unchanged}`,
+          action: async () => {
+            await applyPull([]);
+          },
+        });
+      }
+    } catch (e) {
+      notify(String(e), true);
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncForm, persistSync, notify, t, applyPull]);
+
+  const applyConflicts = useCallback(async () => {
+    if (!conflict) return;
+    const resolutions = Object.entries(conflict.choices).map(([id, choice]) => ({ id, choice }));
+    setConflict(null);
+    await applyPull(resolutions);
+  }, [conflict, applyPull]);
+
+  const syncStatusText = useMemo(() => {
+    if (!syncStatus) return '';
+    if (!syncStatus.configured) return t('syncNotConfigured');
+    if (syncStatus.status === 'failed') return `${t('syncFailed')}: ${syncStatus.last_error}`;
+    if (syncStatus.status === 'pending_conflict') return t('syncConflictPending');
+    if (syncStatus.status === 'pushing') return t('syncPushing');
+    if (syncStatus.pending) {
+      const when = syncStatus.last_sync_at ? formatDate(syncStatus.last_sync_at) : t('syncNever');
+      return `${t('syncPending')} · ${t('lastSync')} ${when}`;
+    }
+    if (!syncStatus.last_sync_at) return t('syncNever');
+    return `${t('syncIdle')} · ${formatDate(syncStatus.last_sync_at)} · ${syncStatus.record_count} ${t('records')}`;
+  }, [syncStatus, t]);
 
   useEffect(() => {
     api.getDeviceId().then(setDeviceId).catch(() => {});
@@ -1118,6 +1268,90 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
             </div>
 
             <div className="mobile-setting-group">
+              <div className="mobile-group-title">{t('syncSection')}</div>
+              <div className="mobile-sync-form">
+                <div className="sync-field">
+                  <span>{t('syncServer')}</span>
+                  <input
+                    value={syncForm.dav_url}
+                    onChange={(e) => patchSync({ dav_url: e.target.value })}
+                    placeholder="https://dav.jianguoyun.com/dav/"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </div>
+                <div className="sync-field">
+                  <span>{t('syncUser')}</span>
+                  <input
+                    value={syncForm.dav_user}
+                    onChange={(e) => patchSync({ dav_user: e.target.value })}
+                    placeholder="you@example.com"
+                    inputMode="email"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </div>
+                <div className="sync-field">
+                  <span>{t('syncPassword')}</span>
+                  <input
+                    type="text"
+                    className="sync-secret"
+                    value={syncForm.dav_secret}
+                    onChange={(e) => patchSync({ dav_secret: e.target.value })}
+                    placeholder="••••••••"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    inputMode="text"
+                  />
+                </div>
+                <div className="sync-field">
+                  <span>{t('syncRemoteDir')}</span>
+                  <input
+                    value={syncForm.dav_dir}
+                    onChange={(e) => patchSync({ dav_dir: e.target.value })}
+                    placeholder="StashNote"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </div>
+              </div>
+              <div className="mobile-setting-item">
+                <span>{t('syncAuto')}</span>
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={syncForm.auto_push}
+                    onChange={(e) => {
+                      const next = { ...syncForm, auto_push: e.target.checked };
+                      setSyncForm(next);
+                      void persistSync(next);
+                    }}
+                  />
+                  <span />
+                </label>
+              </div>
+              <div className="mobile-sync-actions">
+                <button type="button" onClick={() => void runSyncTest()} disabled={syncBusy}>
+                  <Cloud size={14} />{t('syncTest')}
+                </button>
+                <button type="button" className="primary" onClick={() => void pushNow()} disabled={syncBusy}>
+                  <Upload size={14} />{t('syncPush')}
+                </button>
+                <button type="button" onClick={() => void startPull()} disabled={syncBusy}>
+                  <RefreshCw size={14} />{t('syncPull')}
+                </button>
+              </div>
+              <div className={`mobile-sync-status ${syncBusy ? 'pushing' : syncStatus?.status ?? 'idle'}`}>
+                {syncBusy ? t('syncPushing') : syncStatusText}
+              </div>
+            </div>
+
+            <div className="mobile-setting-group">
               <div className="mobile-group-title">{t('stats')}</div>
               <div className="mobile-stat-grid">
                 <div><small>{t('all')}</small><strong>{stats?.total ?? 0}</strong></div>
@@ -1151,7 +1385,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
             </div>
             <div className="mobile-about">
               <Info size={14} />
-              <span>StashNote v0.1.0</span>
+              <span>StashNote v1.0.0</span>
             </div>
           </div>
         )}
@@ -1376,6 +1610,44 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
               ))}
             </div>
           )}
+        </BottomSheet>
+      )}
+
+      {conflict && (
+        <BottomSheet title={t('syncConflictTitle')} onClose={() => setConflict(null)}>
+          <p className="sheet-desc">{t('syncConflictHint')}</p>
+          <div className="mobile-conflict-list">
+            {conflict.preview.conflicts.map((item) => (
+              <div className="mobile-conflict" key={item.id}>
+                <strong>{item.local_title || item.remote_title || t('untitled')}</strong>
+                <div className="setting-segment">
+                  {([
+                    ['local', t('syncKeepLocal')],
+                    ['remote', t('syncKeepRemote')],
+                    ['both', t('syncKeepBoth')],
+                    ['delete', t('syncDeleteBoth')],
+                  ] as [string, string][]).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={conflict.choices[item.id] === value ? 'active' : ''}
+                      onClick={() => setConflict((prev) => (
+                        prev ? { ...prev, choices: { ...prev.choices, [item.id]: value } } : prev
+                      ))}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mobile-sheet-actions">
+            <button type="button" onClick={() => setConflict(null)}>{t('cancel')}</button>
+            <button type="button" className="primary" onClick={() => void applyConflicts()}>
+              {t('syncApply')}
+            </button>
+          </div>
         </BottomSheet>
       )}
 

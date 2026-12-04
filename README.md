@@ -166,7 +166,19 @@ npm run tauri android build
 src-tauri/gen/android/app/build/outputs/apk/universal/release/
 ```
 
-发布前需要自行签名。签名密钥不要提交到仓库；升级版本必须使用同一密钥，否则无法覆盖安装。
+发布前需要签名（`minSdk=24`，只需 v2/v3，不用 v1）：
+
+```bash
+BT="$ANDROID_HOME/build-tools/37.0.0"
+"$BT/zipalign" -p -f 4 app-universal-release-unsigned.apk aligned.apk
+"$BT/apksigner" sign --ks stashnote-release.jks \
+  --ks-pass pass:<口令> --ks-key-alias stashnote --key-pass pass:<口令> \
+  --v2-signing-enabled true --v3-signing-enabled true \
+  --out StashNote_<版本>_universal.apk aligned.apk
+"$BT/apksigner" verify StashNote_<版本>_universal.apk
+```
+
+签名密钥不要提交到仓库；升级版本必须使用同一密钥，否则无法覆盖安装。
 
 > 注意：Windows 和 Android 构建不要并行执行，两个 cargo 任务争抢同一个 target 目录会卡在文件锁上。
 

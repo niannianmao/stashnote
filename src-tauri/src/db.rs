@@ -455,6 +455,43 @@ CREATE TABLE IF NOT EXISTS sync_state (
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    pub fn get_sync_state(&self, key: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row("SELECT value FROM sync_state WHERE key=?1", params![key], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// 只数数量，不解析 payload —— 状态轮询会频繁调用。
+    pub fn count_active_records(&self) -> Result<usize, String> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM records WHERE deleted_at IS NULL", [], |row| {
+                row.get(0)
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(count as usize)
+    }
+
+    pub fn all_sync_state(&self) -> Result<std::collections::HashMap<String, String>, String> {        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM sync_state")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (k, v) = row.map_err(|e| e.to_string())?;
+            map.insert(k, v);
+        }
+        Ok(map)
+    }
 }
 
 #[cfg(test)]

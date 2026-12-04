@@ -1,6 +1,6 @@
 [package]
 name = "stashnote"
-version = "0.1.0"
+version = "1.0.0"
 description = "StashNote - local-first personal vault"
 authors = ["StashNote"]
 edition = "2024"
@@ -25,6 +25,7 @@ sha2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
 [profile.release]
 opt-level = 2

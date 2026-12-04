@@ -931,6 +931,9 @@
   place-items: center;
   z-index: 50;
 }
+/* 确认框可能从其他弹窗里唤起（如回收站的彻底删除），
+   必须保证它盖在上面，不能依赖 DOM 顺序。 */
+.modal-backdrop.is-top { z-index: 60; }
 .modal {
   width: min(480px, 90vw);
   max-height: 80vh;
@@ -991,3 +994,136 @@
 .desktop-app button.danger:hover { background: var(--danger-soft); }
 .desktop-app button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .desktop-app button.primary:hover { filter: brightness(0.94); }
+
+/* 网盘同步 */
+.settings-card h3 { display: flex; align-items: center; gap: 6px; }
+.sync-fields {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.sync-fields label {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.sync-fields input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--text-main);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.sync-fields input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.sync-path {
+  max-width: 380px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-inline { display: flex; align-items: center; gap: 10px; }
+.sync-num {
+  width: 62px;
+  padding: 5px 8px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-main);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.switch {
+  position: relative;
+  display: inline-flex;
+  width: 40px;
+  height: 22px;
+  cursor: pointer;
+}
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch span {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  transition: background 0.15s, border-color 0.15s;
+}
+.switch span::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transition: transform 0.15s, background 0.15s;
+}
+.switch input:checked + span {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.switch input:checked + span::after {
+  transform: translateX(18px);
+  background: var(--accent);
+}
+.sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.sync-status {
+  margin-top: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-radius: 8px;
+}
+.sync-status.failed,
+.sync-status.pending_conflict {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.sync-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.conflict-list {
+  display: grid;
+  gap: 10px;
+  max-height: 46vh;
+  overflow-y: auto;
+  margin: 6px 0 4px;
+}
+.conflict-item {
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.conflict-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.conflict-title small { font-size: 11px; color: var(--text-faint); }

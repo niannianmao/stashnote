@@ -1,6 +1,8 @@
 mod archive;
+mod backend;
 mod commands;
 mod db;
+mod engine;
 mod models;
 mod sync;
 
@@ -23,7 +25,9 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(db),
                 device_id,
+                dirty: engine::new_dirty(),
             });
+            engine::spawn_autopush(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -50,6 +54,13 @@ pub fn run() {
             commands::push_to_cloud_bytes,
             commands::pull_preview_bytes,
             commands::pull_apply_bytes,
+            commands::get_sync_settings,
+            commands::save_sync_settings,
+            commands::get_sync_status,
+            commands::test_sync_connection,
+            commands::sync_push_now,
+            commands::cloud_preview,
+            commands::cloud_pull,
         ])
         .run(tauri::generate_context!())
         .expect("error while running StashNote");

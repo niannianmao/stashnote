@@ -4,17 +4,19 @@ import { readFile, writeFile } from '@tauri-apps/plugin-fs';
 import {
   Home, Settings as SettingsIcon, Pin, PinOff, Trash2,
   RotateCcw, Download, Upload, Languages, Sun, Moon, Search, Plus, X,
-  AlertTriangle, Check, Info, Copy, ExternalLink, Pencil,
+  AlertTriangle, Check, Info, Copy, ExternalLink, Pencil, Cloud, RefreshCw, FolderOpen,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
 import { AccountCard } from '../components/AccountCard';
 import { TypeIcon } from '../components/TypeIcon';
 import {
-  arr, base64ToBytes, bytesToBase64, copyText, formatDate, getCredentials,
-  makeTranslator, newCredential, notePreview, openExternalUrl, str,
+  arr, base64ToBytes, bytesToBase64, copyText, EMPTY_SYNC, formatDate, getCredentials,
+  makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
-import type { Lang, RecordInput, RecordType, StashRecord, Stats, Theme } from '../types';
+import type {
+  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, Theme,
+} from '../types';
 import './desktop.css';
 
 type Page = 'home' | 'settings';
@@ -74,6 +76,13 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [modal, setModal] = useState<Modal>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
+  const [syncForm, setSyncForm] = useState<SyncSettings>(EMPTY_SYNC);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [conflict, setConflict] = useState<{
+    preview: SyncPreview;
+    choices: Record<string, string>;
+  } | null>(null);
 
   const skipSaveRef = useRef(false);
   const isDirtyRef = useRef(false);
@@ -773,6 +782,158 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     </div>
   );
 
+  const loadSync = useCallback(async () => {
+    try {
+      const [form, status] = await Promise.all([api.getSyncSettings(), api.getSyncStatus()]);
+      setSyncForm(normalizeSync(form));
+      setSyncStatus(status);
+    } catch {
+      /* 未配置时忽略 */
+    }
+  }, []);
+
+  const refreshSyncStatus = useCallback(async () => {
+    try {
+      const next = await api.getSyncStatus();
+      setSyncStatus((prev) => (
+        prev
+        && prev.status === next.status
+        && prev.last_sync_at === next.last_sync_at
+        && prev.record_count === next.record_count
+        && prev.last_error === next.last_error
+        && prev.configured === next.configured
+        && prev.auto_push === next.auto_push
+        && prev.pending === next.pending
+          ? prev
+          : next
+      ));
+    } catch {
+      /* 忽略 */
+    }
+  }, []);
+
+  // 只轮询状态，不动表单，避免把正在输入的内容刷掉。
+  useEffect(() => {
+    if (page !== 'settings') return;
+    void loadSync();
+    const timer = window.setInterval(() => {
+      void refreshSyncStatus();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [page, loadSync, refreshSyncStatus]);
+
+  const patchSync = useCallback((patch: Partial<SyncSettings>) => {
+    setSyncForm((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const persistSync = useCallback(async (next: SyncSettings) => {
+    await api.saveSyncSettings(next);
+    setSyncStatus(await api.getSyncStatus());
+  }, []);
+
+  const pickSyncFolder = useCallback(async () => {
+    const dir = await open({ directory: true });
+    if (typeof dir === 'string') {
+      const next = { ...syncForm, sync_dir: dir };
+      setSyncForm(next);
+      await persistSync(next);
+    }
+  }, [syncForm, persistSync]);
+
+  const runSyncTest = useCallback(async () => {
+    setSyncBusy(true);
+    try {
+      await persistSync(syncForm);
+      const info = await api.testSyncConnection(syncForm);
+      notify(
+        info.exists
+          ? `${t('syncConnected')} · ${info.record_count} ${t('records')}`
+          : t('syncRemoteEmpty'),
+      );
+    } catch (e) {
+      notify(String(e), true);
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncForm, persistSync, notify, t]);
+
+  const pushNow = useCallback(async () => {
+    setSyncBusy(true);
+    try {
+      await persistSync(syncForm);
+      const out = await api.syncPushNow();
+      if (!out.pushed && out.conflicts > 0) notify(t('syncConflictPending'), true);
+      else notify(t('syncPushed'));
+      await loadSync();
+    } catch (e) {
+      notify(String(e), true);
+      await loadSync();
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncForm, persistSync, notify, t, loadSync]);
+
+  const applyPull = useCallback(
+    async (resolutions: { id: string; choice: string }[]) => {
+      try {
+        const res = await api.cloudPull(resolutions);
+        notify(`${t('syncIdle')} · +${res.added} ~${res.updated}`);
+        await refresh();
+        await loadSync();
+      } catch (e) {
+        notify(String(e), true);
+        await loadSync();
+      }
+    },
+    [notify, t, refresh, loadSync],
+  );
+
+  const startPull = useCallback(async () => {
+    setSyncBusy(true);
+    try {
+      await persistSync(syncForm);
+      const preview = await api.cloudPreview();
+      if (preview.conflicts.length > 0) {
+        const choices: Record<string, string> = {};
+        for (const c of preview.conflicts) choices[c.id] = 'remote';
+        setConflict({ preview, choices });
+      } else {
+        setConfirm({
+          title: t('syncPull'),
+          message: `${t('syncAdded')} ${preview.added} · ${t('syncUpdated')} ${preview.updated} · ${t('syncUnchanged')} ${preview.unchanged}`,
+          action: async () => {
+            await applyPull([]);
+          },
+        });
+      }
+    } catch (e) {
+      notify(String(e), true);
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [syncForm, persistSync, notify, t, applyPull]);
+
+  const applyConflicts = useCallback(async () => {
+    if (!conflict) return;
+    const resolutions = Object.entries(conflict.choices).map(([id, choice]) => ({ id, choice }));
+    setConflict(null);
+    await applyPull(resolutions);
+  }, [conflict, applyPull]);
+
+  const syncStatusText = useMemo(() => {
+    if (!syncStatus) return '';
+    if (!syncStatus.configured) return t('syncNotConfigured');
+    if (syncStatus.status === 'failed') return `${t('syncFailed')}: ${syncStatus.last_error}`;
+    if (syncStatus.status === 'pending_conflict') return t('syncConflictPending');
+    if (syncStatus.status === 'pushing') return t('syncPushing');
+    if (syncStatus.pending) {
+      const when = syncStatus.last_sync_at ? formatDate(syncStatus.last_sync_at) : t('syncNever');
+      return `${t('syncPending')} · ${t('lastSync')} ${when}`;
+    }
+    if (!syncStatus.last_sync_at) return t('syncNever');
+    return `${t('syncIdle')} · ${formatDate(syncStatus.last_sync_at)} · ${syncStatus.record_count} ${t('records')}`;
+  }, [syncStatus, t]);
+
   const settings = (
     <div className="settings-scroll">
       <header className="page-head">
@@ -838,6 +999,136 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
           </div>
         </section>
 
+        <section className="settings-card">
+          <h3><Cloud size={15} /> {t('syncSection')}</h3>
+          <p className="settings-hint">{t('syncHint')}</p>
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">{t('syncMethod')}</div>
+              <div className="setting-desc">
+                {syncForm.backend === 'webdav' ? 'WebDAV' : t('syncFolder')}
+              </div>
+            </div>
+            <div className="segmented">
+              <button
+                type="button"
+                className={syncForm.backend === 'webdav' ? 'active' : ''}
+                onClick={() => patchSync({ backend: 'webdav' })}
+              >
+                {t('syncWebdav')}
+              </button>
+              <button
+                type="button"
+                className={syncForm.backend === 'folder' ? 'active' : ''}
+                onClick={() => patchSync({ backend: 'folder' })}
+              >
+                {t('syncFolder')}
+              </button>
+            </div>
+          </div>
+
+          {syncForm.backend === 'webdav' ? (
+            <div className="sync-fields">
+              <label>
+                <span>{t('syncServer')}</span>
+                <input
+                  value={syncForm.dav_url}
+                  onChange={(e) => patchSync({ dav_url: e.target.value })}
+                  placeholder="https://dav.jianguoyun.com/dav/"
+                  spellCheck={false}
+                />
+              </label>
+              <label>
+                <span>{t('syncUser')}</span>
+                <input
+                  value={syncForm.dav_user}
+                  onChange={(e) => patchSync({ dav_user: e.target.value })}
+                  placeholder="you@example.com"
+                  spellCheck={false}
+                />
+              </label>
+              <label>
+                <span>{t('syncPassword')}</span>
+                <input
+                  type="password"
+                  value={syncForm.dav_secret}
+                  onChange={(e) => patchSync({ dav_secret: e.target.value })}
+                  placeholder="••••••••"
+                />
+              </label>
+              <label>
+                <span>{t('syncRemoteDir')}</span>
+                <input
+                  value={syncForm.dav_dir}
+                  onChange={(e) => patchSync({ dav_dir: e.target.value })}
+                  placeholder="StashNote"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="setting-row">
+              <div>
+                <div className="setting-title">{t('syncFolderPath')}</div>
+                <div className="setting-desc sync-path">{syncForm.sync_dir || '—'}</div>
+              </div>
+              <button type="button" onClick={() => void pickSyncFolder()}>
+                <FolderOpen size={14} />{t('syncChooseFolder')}
+              </button>
+            </div>
+          )}
+
+          <div className="setting-row">
+            <div>
+              <div className="setting-title">{t('syncAuto')}</div>
+              <div className="setting-desc">{t('syncDebounce')} {syncForm.debounce_secs}s</div>
+            </div>
+            <div className="sync-inline">
+              <input
+                className="sync-num"
+                type="number"
+                min={1}
+                max={3600}
+                value={syncForm.debounce_secs}
+                onChange={(e) => patchSync({ debounce_secs: Number(e.target.value) || 1 })}
+                onBlur={() => void persistSync(syncForm)}
+              />
+              <label className="switch">
+                <input
+                  type="checkbox"
+                  checked={syncForm.auto_push}
+                  onChange={(e) => {
+                    const next = { ...syncForm, auto_push: e.target.checked };
+                    setSyncForm(next);
+                    void persistSync(next);
+                  }}
+                />
+                <span />
+              </label>
+            </div>
+          </div>
+
+          <div className="sync-actions">
+            <button type="button" onClick={() => void runSyncTest()} disabled={syncBusy}>
+              <Cloud size={14} />{t('syncTest')}
+            </button>
+            <button type="button" className="primary" onClick={() => void pushNow()} disabled={syncBusy}>
+              <Upload size={14} />{t('syncPush')}
+            </button>
+            <button type="button" onClick={() => void startPull()} disabled={syncBusy}>
+              <RefreshCw size={14} />{t('syncPull')}
+            </button>
+          </div>
+
+          <div className={`sync-status ${syncBusy ? 'pushing' : syncStatus?.status ?? 'idle'}`}>
+            {syncBusy ? t('syncPushing') : syncStatusText}
+          </div>
+          <p className="settings-hint sync-warn">
+            <AlertTriangle size={13} /> {t('syncPlainWarning')}
+          </p>
+        </section>
+
         <section className="settings-card warning">
           <h3>{t('securitySection')}</h3>
           <p><AlertTriangle size={15} /> {t('plainTextWarning')}</p>
@@ -846,7 +1137,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         <section className="settings-card">
           <h3>{t('about')}</h3>
           <div className="setting-row"><div className="setting-title">{t('appName')}</div><span>StashNote</span></div>
-          <div className="setting-row"><div className="setting-title">{t('version')}</div><span>0.1.0</span></div>
+          <div className="setting-row"><div className="setting-title">{t('version')}</div><span>1.0.0</span></div>
           <div className="setting-row">
             <div className="setting-title">{t('deviceId')}</div>
             <button
@@ -912,7 +1203,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
 
           <div className="nav-foot">
             <Info size={13} />
-            <span>v0.1.0 · {t('plainTextWarning').slice(0, 6)}</span>
+            <span>v1.0.0 · {t('plainTextWarning').slice(0, 6)}</span>
           </div>
         </div>
       </nav>
@@ -929,7 +1220,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       )}
 
       {confirm && (
-        <div className="modal-backdrop" onClick={() => setConfirm(null)}>
+        <div className="modal-backdrop is-top" onClick={() => setConfirm(null)}>
           <div className="modal confirm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h3>{confirm.title}</h3>
@@ -1019,6 +1310,53 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {conflict && (
+        <div className="modal-backdrop" onClick={() => setConflict(null)}>
+          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>{t('syncConflictTitle')}</h3>
+              <button type="button" onClick={() => setConflict(null)}><X size={17} /></button>
+            </div>
+            <p>{t('syncConflictHint')}</p>
+            <div className="conflict-list">
+              {conflict.preview.conflicts.map((item) => (
+                <div className="conflict-item" key={item.id}>
+                  <div className="conflict-title">
+                    <strong>{item.local_title || item.remote_title || t('untitled')}</strong>
+                    <small>{item.local_kind} / {item.remote_kind}</small>
+                  </div>
+                  <div className="segmented">
+                    {([
+                      ['local', t('syncKeepLocal')],
+                      ['remote', t('syncKeepRemote')],
+                      ['both', t('syncKeepBoth')],
+                      ['delete', t('syncDeleteBoth')],
+                    ] as [string, string][]).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={conflict.choices[item.id] === value ? 'active' : ''}
+                        onClick={() => setConflict((prev) => (
+                          prev ? { ...prev, choices: { ...prev.choices, [item.id]: value } } : prev
+                        ))}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button type="button" onClick={() => setConflict(null)}>{t('cancel')}</button>
+              <button type="button" className="primary" onClick={() => void applyConflicts()}>
+                {t('syncApply')}
+              </button>
+            </div>
           </div>
         </div>
       )}

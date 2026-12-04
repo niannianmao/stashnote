@@ -1,5 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { ImportResult, RecordInput, Stats, StashRecord } from './types';
+import type {
+  ImportResult, ProbeInfo, PullResult, PushOutcome, RecordInput, Stats,
+  StashRecord, SyncPreview, SyncSettings, SyncStatus,
+} from './types';
 
 export const api = {
   listRecords: (type?: string | null, query?: string | null) =>
@@ -29,4 +32,14 @@ export const api = {
       'get_attachment',
       { id },
     ),
+  getSyncSettings: () => invoke<SyncSettings>('get_sync_settings'),
+  saveSyncSettings: (settings: SyncSettings) =>
+    invoke<void>('save_sync_settings', { settings }),
+  getSyncStatus: () => invoke<SyncStatus>('get_sync_status'),
+  testSyncConnection: (settings: SyncSettings) =>
+    invoke<ProbeInfo>('test_sync_connection', { settings }),
+  syncPushNow: () => invoke<PushOutcome>('sync_push_now'),
+  cloudPreview: () => invoke<SyncPreview>('cloud_preview'),
+  cloudPull: (resolutions: { id: string; choice: string }[]) =>
+    invoke<PullResult>('cloud_pull', { resolutions }),
 };

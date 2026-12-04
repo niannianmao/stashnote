@@ -1,6 +1,37 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
-import type { Credential, Lang, Theme } from './types';
+import type { Credential, Lang, SyncSettings, Theme } from './types';
 import { translate, type TranslationKey } from './i18n';
+
+export const DEFAULT_DAV_URL = 'https://dav.jianguoyun.com/dav/';
+
+export const EMPTY_SYNC: SyncSettings = {
+  backend: 'webdav',
+  dav_url: DEFAULT_DAV_URL,
+  dav_dir: 'StashNote',
+  dav_user: '',
+  dav_secret: '',
+  sync_dir: '',
+  auto_push: false,
+  debounce_secs: 30,
+};
+
+/**
+ * 数据库里没有配置时各字段都是空字符串，直接展开会把默认值覆盖成空，
+ * 导致 backend 变成 ""、configured() 判定为未配置。这里逐项兜底。
+ */
+export const normalizeSync = (form: Partial<SyncSettings> | null | undefined): SyncSettings => {
+  const src = form ?? {};
+  return {
+    backend: src.backend || EMPTY_SYNC.backend,
+    dav_url: src.dav_url || EMPTY_SYNC.dav_url,
+    dav_dir: src.dav_dir || EMPTY_SYNC.dav_dir,
+    dav_user: src.dav_user ?? '',
+    dav_secret: src.dav_secret ?? '',
+    sync_dir: src.sync_dir ?? '',
+    auto_push: Boolean(src.auto_push),
+    debounce_secs: src.debounce_secs && src.debounce_secs > 0 ? src.debounce_secs : 30,
+  };
+};
 
 export const htmlToText = (html: string) => {
   const doc = new DOMParser().parseFromString(html, 'text/html');

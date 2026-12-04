@@ -1,4 +1,4 @@
-use crate::models::{ArchiveData, Manifest};
+use crate::models::{ArchiveData, Manifest, Record};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
@@ -74,12 +74,24 @@ pub fn export_archive_bytes(
     Ok((buffer, manifest))
 }
 
+/// 同步专用：只打包记录，不含任何附件。
+pub fn export_records_bytes(
+    records: &[Record],
+    device_id: &str,
+) -> Result<(Vec<u8>, Manifest), String> {
+    let data = ArchiveData {
+        records: records.to_vec(),
+        attachments: Vec::new(),
+        attachment_bytes: HashMap::new(),
+    };
+    export_archive_bytes(&data, device_id)
+}
+
 pub fn export_archive(
     path: &Path,
     data: &ArchiveData,
     device_id: &str,
-) -> Result<Manifest, String> {
-    let (bytes, manifest) = export_archive_bytes(data, device_id)?;
+) -> Result<Manifest, String> {    let (bytes, manifest) = export_archive_bytes(data, device_id)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     }

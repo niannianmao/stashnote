@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager, State};
 pub struct AppState {
     pub db: Mutex<Db>,
     pub device_id: String,
+    pub dirty: std::sync::Arc<Mutex<crate::engine::Dirty>>,
 }
 
 fn db_lock<'a>(state: &'a State<'_, AppState>) -> Result<std::sync::MutexGuard<'a, Db>, String> {
@@ -28,7 +29,7 @@ fn snapshot_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("snapshots"))
 }
 
-fn build_archive(db: &Db) -> Result<ArchiveData, String> {
+pub(crate) fn build_archive(db: &Db) -> Result<ArchiveData, String> {
     let mut data = ArchiveData {
         records: db.all_records()?,
         attachments: db.list_attachment_meta()?,
@@ -40,7 +41,7 @@ fn build_archive(db: &Db) -> Result<ArchiveData, String> {
     Ok(data)
 }
 
-fn create_snapshot(app: &AppHandle, state: &State<'_, AppState>) -> Result<(), String> {
+pub(crate) fn create_snapshot(app: &AppHandle, state: &State<'_, AppState>) -> Result<(), String> {
     let db = db_lock(state)?;
     let data = build_archive(&db)?;
     let dir = snapshot_dir(app)?;
@@ -107,14 +108,22 @@ pub fn save_record(
     input: RecordInput,
 ) -> Result<Record, String> {
     let device_id = state.device_id.clone();
-    let db = db_lock(&state)?;
-    db.save_record(input, &device_id)
+    let saved = {
+        let db = db_lock(&state)?;
+        db.save_record(input, &device_id)
+    }?;
+    crate::engine::mark_dirty(&state);
+    Ok(saved)
 }
 
 #[tauri::command]
 pub fn delete_record(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let db = db_lock(&state)?;
-    db.delete_record(&id)
+    {
+        let db = db_lock(&state)?;
+        db.delete_record(&id)?;
+    }
+    crate::engine::mark_dirty(&state);
+    Ok(())
 }
 
 #[tauri::command]
@@ -139,20 +148,32 @@ pub fn list_deleted_records(state: State<'_, AppState>) -> Result<Vec<Record>, S
 
 #[tauri::command]
 pub fn restore_record(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let db = db_lock(&state)?;
-    db.restore_record(&id)
+    {
+        let db = db_lock(&state)?;
+        db.restore_record(&id)?;
+    }
+    crate::engine::mark_dirty(&state);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn permanently_delete_record(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let db = db_lock(&state)?;
-    db.permanently_delete_record(&id)
+    {
+        let db = db_lock(&state)?;
+        db.permanently_delete_record(&id)?;
+    }
+    crate::engine::mark_dirty(&state);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn set_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> Result<(), String> {
-    let db = db_lock(&state)?;
-    db.set_pinned(&id, pinned)
+    {
+        let db = db_lock(&state)?;
+        db.set_pinned(&id, pinned)?;
+    }
+    crate::engine::mark_dirty(&state);
+    Ok(())
 }
 
 #[tauri::command]
@@ -242,6 +263,8 @@ pub fn import_archive(
         }
     }
     let _ = local_ids;
+    drop(db);
+    crate::engine::mark_dirty(&state);
     Ok(ImportResult {
         imported,
         skipped,
@@ -402,6 +425,8 @@ pub fn import_archive_bytes(
         }
     }
     let _ = local;
+    drop(db);
+    crate::engine::mark_dirty(&state);
     Ok(ImportResult {
         imported,
         skipped,
@@ -546,4 +571,71 @@ pub fn get_attachment(
         meta,
         data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
     }))
+}
+
+// ---------------------------------------------------------------- 网盘同步
+
+#[tauri::command]
+pub fn get_sync_settings(state: State<'_, AppState>) -> Result<crate::engine::SyncSettings, String> {
+    let db = db_lock(&state)?;
+    crate::engine::load_settings(&db)
+}
+
+#[tauri::command]
+pub fn save_sync_settings(
+    state: State<'_, AppState>,
+    settings: crate::engine::SyncSettings,
+) -> Result<(), String> {
+    let db = db_lock(&state)?;
+    crate::engine::save_settings(&db, &settings)
+}
+
+#[tauri::command]
+pub fn get_sync_status(state: State<'_, AppState>) -> Result<crate::engine::SyncStatus, String> {
+    let db = db_lock(&state)?;
+    let settings = crate::engine::load_settings(&db)?;
+    let dirty_count = state.dirty.lock().map(|d| d.count).unwrap_or(0);
+    crate::engine::status(&db, &settings, dirty_count)
+}
+
+#[tauri::command]
+pub async fn test_sync_connection(
+    settings: crate::engine::SyncSettings,
+) -> Result<crate::backend::ProbeInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::engine::test_connection(&settings))
+        .await
+        .map_err(|e| format!("测试失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn sync_push_now(app: AppHandle) -> Result<crate::engine::PushOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::engine::push(&app, &state)
+    })
+    .await
+    .map_err(|e| format!("推送失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cloud_preview(app: AppHandle) -> Result<SyncPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::engine::preview(&app, &state)
+    })
+    .await
+    .map_err(|e| format!("读取失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cloud_pull(
+    app: AppHandle,
+    resolutions: Vec<ConflictResolution>,
+) -> Result<crate::engine::PullResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::engine::apply(&app, &state, resolutions)
+    })
+    .await
+    .map_err(|e| format!("同步失败: {e}"))?
 }
