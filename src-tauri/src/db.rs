@@ -1,0 +1,513 @@
+use crate::models::{AttachmentMeta, Record, RecordInput};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+
+pub struct Db {
+    conn: Connection,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let conn = Connection::open(path).map_err(|e| format!("打开数据库失败: {e}"))?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+            .map_err(|e| format!("初始化数据库失败: {e}"))?;
+        let db = Self { conn };
+        db.migrate()?;
+        Ok(db)
+    }
+
+    fn migrate(&self) -> Result<(), String> {
+        self.conn
+            .execute_batch(
+                r#"
+CREATE TABLE IF NOT EXISTS records (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    payload TEXT NOT NULL DEFAULT '{}',
+    search_text TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    version INTEGER NOT NULL DEFAULT 1,
+    device_id TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    pinned INTEGER NOT NULL DEFAULT 0
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS records_fts USING fts5(title, body, content='records', content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS records_ai AFTER INSERT ON records BEGIN
+    INSERT INTO records_fts(rowid, title, body) VALUES (new.rowid, new.title, new.search_text);
+END;
+CREATE TRIGGER IF NOT EXISTS records_ad AFTER DELETE ON records BEGIN
+    INSERT INTO records_fts(records_fts, rowid, title, body) VALUES('delete', old.rowid, old.title, old.search_text);
+END;
+CREATE TRIGGER IF NOT EXISTS records_au AFTER UPDATE ON records BEGIN
+    INSERT INTO records_fts(records_fts, rowid, title, body) VALUES('delete', old.rowid, old.title, old.search_text);
+    INSERT INTO records_fts(rowid, title, body) VALUES (new.rowid, new.title, new.search_text);
+END;
+CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY,
+    record_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    data BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#,
+            )
+            .map_err(|e| format!("数据库迁移失败: {e}"))?;
+        let has_pinned: bool = self
+            .conn
+            .prepare("SELECT 1 FROM pragma_table_info('records') WHERE name='pinned'")
+            .map_err(|e| e.to_string())?
+            .exists([])
+            .map_err(|e| e.to_string())?;
+        if !has_pinned {
+            self.conn
+                .execute_batch("ALTER TABLE records ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;")
+                .map_err(|e| format!("数据库迁移失败: {e}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn get_or_create_device_id(&self) -> Result<String, String> {
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM app_meta WHERE key='device_id'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        self.conn
+            .execute(
+                "INSERT INTO app_meta(key, value) VALUES('device_id', ?1)",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
+        let tags_raw: String = row.get("tags")?;
+        let payload_raw: String = row.get("payload")?;
+        Ok(Record {
+            id: row.get("id")?,
+            record_type: row.get("type")?,
+            title: row.get("title")?,
+            tags: serde_json::from_str(&tags_raw).unwrap_or_default(),
+            payload: serde_json::from_str(&payload_raw).unwrap_or(serde_json::Value::Null),
+            search_text: row.get("search_text")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+            deleted_at: row.get("deleted_at")?,
+            version: row.get("version")?,
+            device_id: row.get("device_id")?,
+            revision: row.get("revision")?,
+            pinned: row.get::<_, i64>("pinned")? != 0,
+        })
+    }
+
+    pub fn list_records(
+        &self,
+        record_type: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<Vec<Record>, String> {
+        let now = chrono::Utc::now().timestamp();
+        let mut sql = String::from(
+            "SELECT r.* FROM records r WHERE r.deleted_at IS NULL",
+        );
+        let has_type = record_type.is_some();
+        let fts_query = query.filter(|q| !q.trim().is_empty())
+            .map(|q| format!("\"{}\"", q.trim().replace('"', "\"\"")));
+        if has_type {
+            sql.push_str(" AND r.type = ?1");
+        }
+        if fts_query.is_some() {
+            let index = if has_type { "?2" } else { "?1" };
+            sql.push_str(&format!(
+                " AND r.rowid IN (SELECT rowid FROM records_fts WHERE records_fts MATCH {index})"
+            ));
+        }
+        sql.push_str(" ORDER BY r.pinned DESC, r.updated_at DESC");
+        let _ = now;
+
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let type_ref = record_type.unwrap_or("");
+        let rows = match (has_type, fts_query) {
+            (true, Some(fq)) => stmt.query_map(params![type_ref, fq], Self::row_to_record),
+            (true, None) => stmt.query_map(params![type_ref], Self::row_to_record),
+            (false, Some(fq)) => stmt.query_map(params![fq], Self::row_to_record),
+            (false, None) => stmt.query_map([], Self::row_to_record),
+        }
+        .map_err(|e| format!("查询失败: {e}"))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn get_record(&self, id: &str) -> Result<Option<Record>, String> {
+        self.conn
+            .query_row(
+                "SELECT * FROM records WHERE id=?1",
+                params![id],
+                Self::row_to_record,
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn all_records(&self) -> Result<Vec<Record>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM records ORDER BY created_at ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], Self::row_to_record)
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn save_record(&self, input: RecordInput, device_id: &str) -> Result<Record, String> {
+        let now = chrono::Utc::now().timestamp();
+        let id = input.id.filter(|s| !s.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let tags = serde_json::to_string(&input.tags).map_err(|e| e.to_string())?;
+        let payload = serde_json::to_string(&input.payload).map_err(|e| e.to_string())?;
+        if let Some(existing) = self.get_record(&id)? {
+            self.conn
+                .execute(
+                    r#"UPDATE records SET type=?2, title=?3, tags=?4, payload=?5, search_text=?6,
+                       updated_at=?7, version=version+1, revision=revision+1, device_id=?8
+                       WHERE id=?1"#,
+                    params![
+                        id,
+                        input.record_type,
+                        input.title,
+                        tags,
+                        payload,
+                        input.search_text,
+                        now,
+                        device_id
+                    ],
+                )
+                .map_err(|e| format!("保存失败: {e}"))?;
+            let mut record = existing;
+            record.record_type = input.record_type;
+            record.title = input.title;
+            record.tags = input.tags;
+            record.payload = input.payload;
+            record.search_text = input.search_text;
+            record.updated_at = now;
+            record.version += 1;
+            record.revision += 1;
+            record.device_id = device_id.to_string();
+            Ok(record)
+        } else {
+            self.conn
+                .execute(
+                    r#"INSERT INTO records(id, type, title, tags, payload, search_text, created_at,
+                       updated_at, deleted_at, version, device_id, revision)
+                       VALUES(?1,?2,?3,?4,?5,?6,?7,?7,NULL,1,?8,1)"#,
+                    params![
+                        id,
+                        input.record_type,
+                        input.title,
+                        tags,
+                        payload,
+                        input.search_text,
+                        now,
+                        device_id
+                    ],
+                )
+                .map_err(|e| format!("创建失败: {e}"))?;
+            Ok(self.get_record(&id)?.ok_or("创建后读取失败")?)
+        }
+    }
+
+    pub fn delete_record(&self, id: &str) -> Result<(), String> {
+        let now = chrono::Utc::now().timestamp();
+        self.conn
+            .execute(
+                "UPDATE records SET deleted_at=?2, updated_at=?2, version=version+1, revision=revision+1 WHERE id=?1",
+                params![id, now],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_deleted_records(&self) -> Result<Vec<Record>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT * FROM records WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], Self::row_to_record)
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn restore_record(&self, id: &str) -> Result<(), String> {
+        let now = chrono::Utc::now().timestamp();
+        self.conn
+            .execute(
+                "UPDATE records SET deleted_at=NULL, updated_at=?2, version=version+1, revision=revision+1 WHERE id=?1",
+                params![id, now],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn permanently_delete_record(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute_batch("BEGIN")
+            .map_err(|e| e.to_string())?;
+        let result = (|| {
+            self.conn
+                .execute("DELETE FROM attachments WHERE record_id=?1", params![id])
+                .map_err(|e| e.to_string())?;
+            self.conn
+                .execute("DELETE FROM records WHERE id=?1", params![id])
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if result.is_ok() {
+            self.conn
+                .execute_batch("COMMIT")
+                .map_err(|e| e.to_string())?;
+        } else {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        result
+    }
+
+    pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE records SET pinned=?2, updated_at=?3, version=version+1, revision=revision+1 WHERE id=?1",
+                params![id, if pinned { 1 } else { 0 }, chrono::Utc::now().timestamp()],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_record(&self, record: &Record) -> Result<(), String> {
+        let tags = serde_json::to_string(&record.tags).map_err(|e| e.to_string())?;
+        let payload = serde_json::to_string(&record.payload).map_err(|e| e.to_string())?;
+        self.conn
+            .execute(
+                r#"INSERT INTO records(id, type, title, tags, payload, search_text, created_at,
+                   updated_at, deleted_at, version, device_id, revision, pinned)
+                   VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                   ON CONFLICT(id) DO UPDATE SET type=excluded.type, title=excluded.title,
+                   tags=excluded.tags, payload=excluded.payload, search_text=excluded.search_text,
+                   created_at=excluded.created_at, updated_at=excluded.updated_at,
+                   deleted_at=excluded.deleted_at, version=excluded.version,
+                   device_id=excluded.device_id, revision=excluded.revision, pinned=excluded.pinned"#,
+                params![
+                    record.id,
+                    record.record_type,
+                    record.title,
+                    tags,
+                    payload,
+                    record.search_text,
+                    record.created_at,
+                    record.updated_at,
+                    record.deleted_at,
+                    record.version,
+                    record.device_id,
+                    record.revision,
+                    if record.pinned { 1 } else { 0 }
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn replace_all(&self, records: &[Record], attachments: &[(AttachmentMeta, Vec<u8>)]) -> Result<(), String> {
+        self.conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+        let result = (|| {
+            self.conn.execute("DELETE FROM attachments", []).map_err(|e| e.to_string())?;
+            self.conn.execute("DELETE FROM records", []).map_err(|e| e.to_string())?;
+            for record in records {
+                let tags = serde_json::to_string(&record.tags).map_err(|e| e.to_string())?;
+                let payload = serde_json::to_string(&record.payload).map_err(|e| e.to_string())?;
+                self.conn.execute(
+                    r#"INSERT INTO records(id, type, title, tags, payload, search_text, created_at,
+                       updated_at, deleted_at, version, device_id, revision, pinned)
+                       VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"#,
+                    params![
+                        record.id, record.record_type, record.title, tags, payload,
+                        record.search_text, record.created_at, record.updated_at, record.deleted_at,
+                        record.version, record.device_id, record.revision,
+                        if record.pinned { 1 } else { 0 }
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            for (meta, data) in attachments {
+                self.conn.execute(
+                    "INSERT INTO attachments(id, record_id, filename, mime, data, created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![meta.id, meta.record_id, meta.filename, meta.mime, data, meta.created_at],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })();
+        if result.is_ok() {
+            self.conn.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+        } else {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        result
+    }
+
+    pub fn list_attachment_meta(&self) -> Result<Vec<AttachmentMeta>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, record_id, filename, mime, created_at FROM attachments")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(AttachmentMeta {
+                    id: row.get(0)?,
+                    record_id: row.get(1)?,
+                    filename: row.get(2)?,
+                    mime: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn all_attachments(&self) -> Result<Vec<(AttachmentMeta, Vec<u8>)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, record_id, filename, mime, created_at, data FROM attachments")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    AttachmentMeta {
+                        id: row.get(0)?,
+                        record_id: row.get(1)?,
+                        filename: row.get(2)?,
+                        mime: row.get(3)?,
+                        created_at: row.get(4)?,
+                    },
+                    row.get::<_, Vec<u8>>(5)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn insert_attachment(&self, meta: &AttachmentMeta, data: &[u8]) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO attachments(id, record_id, filename, mime, data, created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![meta.id, meta.record_id, meta.filename, meta.mime, data, meta.created_at],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_attachment(&self, id: &str) -> Result<Option<(AttachmentMeta, Vec<u8>)>, String> {
+        self.conn
+            .query_row(
+                "SELECT id, record_id, filename, mime, created_at, data FROM attachments WHERE id=?1",
+                params![id],
+                |row| {
+                    Ok((
+                        AttachmentMeta {
+                            id: row.get(0)?,
+                            record_id: row.get(1)?,
+                            filename: row.get(2)?,
+                            mime: row.get(3)?,
+                            created_at: row.get(4)?,
+                        },
+                        row.get::<_, Vec<u8>>(5)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn set_sync_state(&self, key: &str, value: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO sync_state(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![key, value],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::RecordInput;
+    use serde_json::json;
+
+    fn temp_db() -> (Db, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!("stashnote-test-{}.db", uuid::Uuid::new_v4()));
+        let db = Db::open(&path).unwrap();
+        (db, path)
+    }
+
+    #[test]
+    fn crud_and_full_text_search() {
+        let (db, path) = temp_db();
+        let device = db.get_or_create_device_id().unwrap();
+        let record = db.save_record(
+            RecordInput {
+                id: None,
+                record_type: "note".to_string(),
+                title: "购物清单".to_string(),
+                tags: vec!["生活".to_string()],
+                payload: json!({ "html": "<p>牛奶 鸡蛋 面包</p>" }),
+                search_text: "牛奶 鸡蛋 面包".to_string(),
+            },
+            &device,
+        ).unwrap();
+        assert_eq!(db.list_records(None, None).unwrap().len(), 1);
+        assert_eq!(db.list_records(Some("note"), None).unwrap().len(), 1);
+        assert_eq!(db.list_records(None, Some("牛奶")).unwrap().len(), 1);
+        assert_eq!(db.list_records(Some("account"), None).unwrap().len(), 0);
+
+        let updated = db.save_record(
+            RecordInput {
+                id: Some(record.id.clone()),
+                record_type: "note".to_string(),
+                title: "购物清单 2".to_string(),
+                tags: vec![],
+                payload: json!({ "html": "<p>咖啡</p>" }),
+                search_text: "咖啡".to_string(),
+            },
+            &device,
+        ).unwrap();
+        assert_eq!(updated.version, 2);
+        assert_eq!(db.list_records(None, Some("鸡蛋")).unwrap().len(), 0);
+        assert_eq!(db.list_records(None, Some("咖啡")).unwrap().len(), 1);
+
+        db.delete_record(&record.id).unwrap();
+        assert_eq!(db.list_records(None, None).unwrap().len(), 0);
+        assert_eq!(db.all_records().unwrap().len(), 1);
+        assert!(db.all_records().unwrap()[0].deleted_at.is_some());
+        std::fs::remove_file(path).ok();
+    }
+}

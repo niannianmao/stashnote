@@ -1,0 +1,79 @@
+import { useState } from 'react';
+import { Copy, ExternalLink, Eye, EyeOff } from 'lucide-react';
+import { copyText, getCredentials, str } from '../shared';
+import type { TranslationKey } from '../i18n';
+import type { StashRecord } from '../types';
+
+interface Props {
+  record: StashRecord;
+  t: (key: TranslationKey) => string;
+  onCopied: (text: string) => void;
+  compact?: boolean;
+}
+
+export function AccountCard({ record, t, onCopied, compact = false }: Props) {
+  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
+  const credentials = getCredentials(record.payload);
+  const url = str(record.payload, 'url');
+  const site = str(record.payload, 'site') || record.title;
+
+  const copy = async (value: string) => {
+    if (!value) return;
+    await copyText(value);
+    onCopied(`${t('copied')}: ${value}`);
+  };
+
+  const openUrl = () => {
+    if (!url) return;
+    window.open(url, '_blank');
+  };
+
+  return (
+    <div className={`account-card ${compact ? 'compact' : ''}`}>
+      <div className="account-card-head">
+        <div>
+          <div className="account-card-title">{site || t('untitled')}</div>
+          {url && (
+            <button className="account-url" onClick={(e) => { e.stopPropagation(); openUrl(); }}>
+              {url}<ExternalLink size={11} />
+            </button>
+          )}
+        </div>
+        <span className="account-count">{credentials.length}</span>
+      </div>
+      <div className="account-card-body">
+        {credentials.map((cred, index) => (
+          <div className="account-credential" key={index}>
+            {cred.label && <div className="cred-label">{cred.label}</div>}
+            <div className="cred-row">
+              <span className="cred-value">{cred.username || '—'}</span>
+              <button title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.username); }}>
+                <Copy size={13} />
+              </button>
+            </div>
+            <div className="cred-row">
+              <span className={`cred-value ${revealed[index] ? '' : 'masked'}`}>
+                {cred.password ? (revealed[index] ? cred.password : '•'.repeat(Math.min(cred.password.length, 14))) : '—'}
+              </span>
+              <button title={revealed[index] ? t('hide') : t('show')}
+                onClick={(e) => { e.stopPropagation(); setRevealed({ ...revealed, [index]: !revealed[index] }); }}>
+                {revealed[index] ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+              <button title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.password); }}>
+                <Copy size={13} />
+              </button>
+            </div>
+            {cred.totp && (
+              <div className="cred-row">
+                <span className="cred-value masked">{cred.totp}</span>
+                <button title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.totp); }}>
+                  <Copy size={13} />
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

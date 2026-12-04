@@ -1,0 +1,86 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  --page-bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f4f6f8;
+  --surface-hover: #f0f2f5;
+  --border: #e2e5ea;
+  --text-main: #1f2328;
+  --text-muted: #6b7280;
+  --text-faint: #9aa1ab;
+  --accent: #2f6bdf;
+  --accent-soft: #eaf1fd;
+  --accent-border: #c5d9f8;
+  --danger: #c0392b;
+  --danger-border: #e6c4bf;
+  --danger-soft: #fdf2f0;
+  --warning-border: #e8d9a8;
+  --warning-soft: #fffaf0;
+  --warning-text: #8a6410;
+  --toast-bg: #1f2328;
+}
+
+:root[data-theme="dark"] {
+  --page-bg: #15181c;
+  --surface: #1e2228;
+  --surface-2: #262b32;
+  --surface-hover: #2b3139;
+  --border: #333a43;
+  --text-main: #e6e8eb;
+  --text-muted: #a8b0ba;
+  --text-faint: #79828d;
+  --accent: #6f9bff;
+  --accent-soft: #1e3355;
+  --accent-border: #385888;
+  --danger: #e47a6f;
+  --danger-border: #7a3b36;
+  --danger-soft: #3a2422;
+  --warning-border: #6d5a2c;
+  --warning-soft: #2b2519;
+  --warning-text: #e0c78a;
+  --toast-bg: #e6e8eb;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page-bg); color: var(--text-main); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 7px;
+  padding: 7px 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background .15s, border-color .15s;
+}
+button:hover { background: var(--surface-hover); }
+input, textarea, select {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: var(--surface);
+  outline: none;
+}
+input:focus, textarea:focus { border-color: var(--accent); }
+#root { height: 100vh; }
+
+.account-card { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); padding: 12px 14px; width: 100%; }
+.account-card.compact { border: none; border-radius: 0; background: transparent; padding: 0 12px 12px 42px; }
+.account-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+.account-card-title { font-size: 12px; font-weight: 500; }
+.account-url { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: 10px; color: var(--accent); background: transparent; border: none; padding: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-count { font-size: 10px; color: var(--text-faint); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1px 6px; }
+.account-card-body { display: flex; flex-direction: column; gap: 8px; }
+.account-credential { border-top: 1px solid var(--border); padding-top: 8px; }
+.cred-label { font-size: 10px; color: var(--text-faint); margin-bottom: 4px; }
+.cred-row { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 2px 0; }
+.cred-value { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-main); }
+.cred-value.masked { color: var(--text-muted); letter-spacing: 1px; }
+.cred-row button { border: none; background: transparent; padding: 3px; color: var(--text-muted); display: inline-flex; border-radius: 5px; }
+.cred-row button:hover { background: var(--surface-hover); color: var(--accent); }
+.credential-editor-list { display: flex; flex-direction: column; gap: 12px; }
+.credential-editor { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--surface-2); }
+.credential-editor-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-faint); margin-bottom: 10px; }
