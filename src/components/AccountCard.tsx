@@ -18,16 +18,19 @@ export function AccountCard({ record, t, onCopied, compact = false, hideHeader =
   const url = str(record.payload, 'url');
   const site = str(record.payload, 'site') || record.title;
 
-  const copy = async (value: string) => {
+  const copy = async (value: string, label?: string, sensitive = false) => {
     if (!value) return;
     await copyText(value);
-    onCopied(`${t('copied')}: ${value}`);
+    onCopied(sensitive ? `${t('copied')}: ${label || t('password')}` : `${t('copied')}: ${value}`);
   };
 
   const openUrl = () => {
     if (!url) return;
     void openExternalUrl(url);
   };
+
+  const hasAnyCred = credentials.some((c) => c.label || c.username || c.password || c.totp);
+  if (compact && hideHeader && !hasAnyCred) return null;
 
   return (
     <div className={`account-card ${compact ? 'compact' : ''}`}>
@@ -36,7 +39,7 @@ export function AccountCard({ record, t, onCopied, compact = false, hideHeader =
           <div>
             <div className="account-card-title">{site || t('untitled')}</div>
             {url && (
-              <button className="account-url" onClick={(e) => { e.stopPropagation(); openUrl(); }}>
+              <button type="button" className="account-url" onClick={(e) => { e.stopPropagation(); openUrl(); }}>
                 {url}<ExternalLink size={11} />
               </button>
             )}
@@ -50,26 +53,32 @@ export function AccountCard({ record, t, onCopied, compact = false, hideHeader =
             {cred.label && <div className="cred-label">{cred.label}</div>}
             <div className="cred-row">
               <span className="cred-value">{cred.username || '—'}</span>
-              <button title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.username); }}>
-                <Copy size={13} />
-              </button>
+              {cred.username && (
+                <button type="button" title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.username); }}>
+                  <Copy size={13} />
+                </button>
+              )}
             </div>
             <div className="cred-row">
               <span className={`cred-value ${revealed[index] ? '' : 'masked'}`}>
                 {cred.password ? (revealed[index] ? cred.password : '•'.repeat(Math.min(cred.password.length, 14))) : '—'}
               </span>
-              <button title={revealed[index] ? t('hide') : t('show')}
-                onClick={(e) => { e.stopPropagation(); setRevealed({ ...revealed, [index]: !revealed[index] }); }}>
-                {revealed[index] ? <EyeOff size={13} /> : <Eye size={13} />}
-              </button>
-              <button title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.password); }}>
-                <Copy size={13} />
-              </button>
+              {cred.password && (
+                <>
+                  <button type="button" title={revealed[index] ? t('hide') : t('show')}
+                    onClick={(e) => { e.stopPropagation(); setRevealed({ ...revealed, [index]: !revealed[index] }); }}>
+                    {revealed[index] ? <EyeOff size={13} /> : <Eye size={13} />}
+                  </button>
+                  <button type="button" title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.password, t('password'), true); }}>
+                    <Copy size={13} />
+                  </button>
+                </>
+              )}
             </div>
             {cred.totp && (
               <div className="cred-row">
                 <span className="cred-value masked">{cred.totp}</span>
-                <button title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.totp); }}>
+                <button type="button" title={t('copy')} onClick={(e) => { e.stopPropagation(); void copy(cred.totp, 'TOTP', true); }}>
                   <Copy size={13} />
                 </button>
               </div>

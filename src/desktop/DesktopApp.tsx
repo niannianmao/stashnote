@@ -4,14 +4,17 @@ import { readFile, writeFile } from '@tauri-apps/plugin-fs';
 import {
   Home, Settings as SettingsIcon, Pin, PinOff, Trash2,
   RotateCcw, Download, Upload, Languages, Sun, Moon, Search, Plus, X,
-  AlertTriangle, Check, Info,
+  AlertTriangle, Check, Info, Copy, ExternalLink, Pencil,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
 import { AccountCard } from '../components/AccountCard';
 import { TypeIcon } from '../components/TypeIcon';
-import { base64ToBytes, bytesToBase64, formatDate, getCredentials, makeTranslator, str } from '../shared';
-import type { Lang, RecordType, StashRecord, Stats, Theme } from '../types';
+import {
+  arr, base64ToBytes, bytesToBase64, copyText, formatDate, getCredentials,
+  makeTranslator, newCredential, notePreview, openExternalUrl, str,
+} from '../shared';
+import type { Lang, RecordInput, RecordType, StashRecord, Stats, Theme } from '../types';
 import './desktop.css';
 
 type Page = 'home' | 'settings';
@@ -36,6 +39,24 @@ interface Props {
   onTheme: (theme: Theme) => void;
 }
 
+function buildRecordInput(rec: StashRecord): RecordInput {
+  return {
+    id: rec.id,
+    type: rec.type as RecordType,
+    title: rec.title,
+    tags: rec.tags,
+    payload: rec.payload,
+    search_text: rec.type === 'note'
+      ? str(rec.payload, 'text')
+      : [
+          str(rec.payload, 'site'),
+          str(rec.payload, 'url'),
+          str(rec.payload, 'remark'),
+          ...getCredentials(rec.payload).flatMap((c) => [c.label, c.username]),
+        ].join(' '),
+  };
+}
+
 export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const t = useMemo(() => makeTranslator(lang), [lang]);
 
@@ -46,14 +67,20 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const [query, setQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [detail, setDetail] = useState<StashRecord | null>(null);
+  const [accountEditing, setAccountEditing] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [stats, setStats] = useState<Stats | null>(null);
+  const [deviceId, setDeviceId] = useState('');
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [modal, setModal] = useState<Modal>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(null);
+
   const skipSaveRef = useRef(false);
+  const isDirtyRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const detailRef = useRef<StashRecord | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     detailRef.current = detail;
@@ -71,7 +98,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const notify = useCallback((text: string, error = false) => {
     setToast({ text, error });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -93,24 +120,52 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     void refresh();
   }, [refresh]);
 
-  const openRecord = useCallback(async (id: string) => {
+  useEffect(() => {
+    api.getDeviceId().then(setDeviceId).catch(() => setDeviceId('—'));
+  }, []);
+
+  const flushSave = useCallback(async (target?: StashRecord | null) => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const rec = target ?? detailRef.current;
+    if (!rec?.id || !isDirtyRef.current) return;
+    isDirtyRef.current = false;
+    setSaveState('saving');
     try {
+      await api.saveRecord(buildRecordInput(rec));
+      setSaveState('saved');
+      await refresh();
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }, [refresh, notify]);
+
+  const openRecord = useCallback(async (id: string, startEditing = false) => {
+    try {
+      await flushSave();
+      const rec = await api.getRecord(id);
+      if (!rec) return;
       skipSaveRef.current = true;
-      setDetail(await api.getRecord(id));
+      isDirtyRef.current = false;
+      setDetail(rec);
+      setAccountEditing(rec.type === 'account' ? startEditing : false);
       setSaveState('idle');
     } catch (e) {
       notify(String(e), true);
     }
-  }, [notify]);
+  }, [flushSave, notify]);
 
   const createRecord = useCallback(async (type: RecordType) => {
     try {
+      await flushSave();
       const payload = type === 'note'
         ? { text: '' }
         : {
-          site: '', url: '', remark: '', customFields: [],
-          credentials: [{ label: '', username: '', password: '', totp: '' }],
-        };
+            site: '', url: '', remark: '', customFields: [],
+            credentials: [newCredential()],
+          };
       const record = await api.saveRecord({
         id: null,
         type,
@@ -120,39 +175,46 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         search_text: type === 'note' ? '' : t('untitled'),
       });
       skipSaveRef.current = true;
+      isDirtyRef.current = false;
       setDetail(record);
+      setAccountEditing(type === 'account');
       setPage('home');
       setModal(null);
+      setSaveState('idle');
       await refresh();
     } catch (e) {
       notify(String(e), true);
     }
-  }, [t, refresh, notify]);
+  }, [flushSave, t, refresh, notify]);
 
   useEffect(() => {
-    if (!detail || !detail.id) return;
+    if (!detail?.id) return;
     if (skipSaveRef.current) {
       skipSaveRef.current = false;
       return;
     }
+    isDirtyRef.current = true;
     setSaveState('saving');
-    const timer = window.setTimeout(async () => {
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    const snapshot = detail;
+    saveTimerRef.current = window.setTimeout(async () => {
+      saveTimerRef.current = null;
+      if (!isDirtyRef.current) return;
+      isDirtyRef.current = false;
       try {
-        await api.saveRecord({
-          id: detail.id,
-          type: detail.type as RecordType,
-          title: detail.title,
-          tags: detail.tags,
-          payload: detail.payload,
-          search_text: detail.search_text,
-        });
+        await api.saveRecord(buildRecordInput(snapshot));
         setSaveState('saved');
         await refresh();
       } catch (e) {
         notify(String(e), true);
       }
-    }, 650);
-    return () => window.clearTimeout(timer);
+    }, 600);
+    return () => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
   }, [detail, refresh, notify]);
 
   const updateDetail = useCallback((patch: Partial<StashRecord>) => {
@@ -160,28 +222,24 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   }, []);
 
   const updatePayload = useCallback((patch: Record<string, unknown>) => {
-    setDetail((prev) => {
-      if (!prev) return prev;
-      const payload = { ...prev.payload, ...patch };
-      const searchText = prev.type === 'note'
-        ? str(payload, 'text')
-        : [str(payload, 'site'), str(payload, 'url'), str(payload, 'remark'),
-          ...getCredentials(payload).flatMap((c) => [c.label, c.username])].join(' ');
-      return { ...prev, payload, search_text: searchText };
-    });
+    setDetail((prev) => (prev ? { ...prev, payload: { ...prev.payload, ...patch } } : prev));
   }, []);
 
-  const handleDelete = useCallback(() => {
-    if (!detail) return;
-    const id = detail.id;
+  const handleDelete = useCallback((target?: StashRecord) => {
+    const rec = target ?? detail;
+    if (!rec) return;
     setConfirm({
       title: t('delete'),
       message: t('confirmDelete'),
       danger: true,
       action: async () => {
         try {
-          await api.deleteRecord(id);
-          setDetail(null);
+          await api.deleteRecord(rec.id);
+          if (detail?.id === rec.id) {
+            isDirtyRef.current = false;
+            setDetail(null);
+            setAccountEditing(false);
+          }
           await refresh();
           notify(t('deletedDone'));
         } catch (e) {
@@ -271,7 +329,9 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       try {
         await api.importArchiveBytes(data, mode);
         setModal(null);
+        isDirtyRef.current = false;
         setDetail(null);
+        setAccountEditing(false);
         await refresh();
         notify(t('importDone'));
       } catch (e) {
@@ -290,6 +350,50 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     }
   }, [modal, refresh, t, notify]);
 
+  const copyValue = useCallback(async (value: string, label?: string, sensitive = false) => {
+    if (!value) return;
+    await copyText(value);
+    if (sensitive) {
+      notify(`${t('copied')}: ${label || t('password')}`);
+    } else {
+      notify(label ? `${t('copied')} ${label}` : `${t('copied')}: ${value}`);
+    }
+  }, [notify, t]);
+
+  const goToPage = useCallback((next: Page) => {
+    if (next !== page) {
+      void flushSave();
+      setPage(next);
+    }
+  }, [page, flushSave]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setModal({ kind: 'new' });
+      } else if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPage('home');
+        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+      } else if (mod && e.key.toLowerCase() === 's') {
+        if (detailRef.current) {
+          e.preventDefault();
+          void flushSave();
+        }
+      } else if (e.key === 'Escape') {
+        if (confirm) { setConfirm(null); return; }
+        if (modal) { setModal(null); return; }
+        if (accountEditing) {
+          void flushSave().then(() => setAccountEditing(false));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirm, modal, accountEditing, flushSave]);
+
   const allTags = useMemo(() => {
     const set = new Set<string>();
     records.forEach((r) => r.tags.forEach((tag) => set.add(tag)));
@@ -301,97 +405,283 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     [records, activeTag],
   );
 
-  const home = (
-    <div className="home-page">
-      <section className="overview">
-        <div className="metric">
-          <TypeIcon kind="note" size={17} />
-          <span className="metric-label">{t('notes')}</span>
-          <strong>{stats?.notes ?? 0}</strong>
-        </div>
-        <div className="metric">
-          <TypeIcon kind="account" size={17} />
-          <span className="metric-label">{t('accounts')}</span>
-          <strong>{stats?.accounts ?? 0}</strong>
-        </div>
-        <div className="metric">
-          <TypeIcon kind="archive" size={17} />
-          <span className="metric-label">{t('attachments')}</span>
-          <strong>{stats?.attachments ?? 0}</strong>
-        </div>
-        <div className="metric quick">
-          <span className="metric-label">{t('quickNew')}</span>
-          <div className="quick-actions">
-            <button className="primary" onClick={() => setModal({ kind: 'new' })}><Plus size={14} />{t('newRecord')}</button>
+  const pinnedRecords = useMemo(() => visibleRecords.filter((r) => r.pinned), [visibleRecords]);
+  const regularRecords = useMemo(() => visibleRecords.filter((r) => !r.pinned), [visibleRecords]);
+
+  const renderRecordEntry = (record: StashRecord) => {
+    const isAccount = record.type === 'account';
+    const title = isAccount
+      ? str(record.payload, 'site') || record.title || t('untitled')
+      : record.title || t('untitled');
+    const url = isAccount ? str(record.payload, 'url') : '';
+    const snippet = !isAccount ? notePreview(record.payload) : '';
+    const isSelected = detail?.id === record.id;
+
+    return (
+      <div key={record.id} className={`record-entry ${isSelected ? 'selected' : ''} ${record.pinned ? 'is-pinned' : ''}`}>
+        <div className="record-entry-head" onClick={() => void openRecord(record.id)}>
+          <span className="record-icon">
+            <TypeIcon kind={isAccount ? 'account' : 'note'} size={17} />
+          </span>
+          <div className="record-main">
+            <div className="record-title">{title}</div>
+            {isAccount && url ? (
+              <button
+                type="button"
+                className="record-url-link"
+                onClick={(e) => { e.stopPropagation(); void openExternalUrl(url); }}
+              >
+                <span>{url}</span>
+                <ExternalLink size={10} />
+              </button>
+            ) : (
+              <div className="record-meta">{formatDate(record.updated_at)}</div>
+            )}
+          </div>
+          <div className="record-entry-actions">
+            <button
+              type="button"
+              className={`icon-btn pin-btn ${record.pinned ? 'always' : ''}`}
+              title={record.pinned ? t('unpin') : t('pin')}
+              onClick={(e) => { e.stopPropagation(); void togglePin(record); }}
+            >
+              {record.pinned ? <Pin size={13} className="pinned" /> : <PinOff size={13} />}
+            </button>
+            <button
+              type="button"
+              className="icon-btn hover-danger"
+              title={t('delete')}
+              onClick={(e) => { e.stopPropagation(); handleDelete(record); }}
+            >
+              <Trash2 size={13} />
+            </button>
           </div>
         </div>
-      </section>
+
+        {!isAccount && snippet && (
+          <div className="record-snippet" onClick={() => void openRecord(record.id)}>
+            {snippet}
+          </div>
+        )}
+
+        {isAccount && (
+          <AccountCard record={record} t={t} compact hideHeader onCopied={notify} />
+        )}
+
+        {record.tags.length > 0 && (
+          <div className="record-entry-tags" onClick={() => void openRecord(record.id)}>
+            {record.tags.slice(0, 3).map((tag) => (
+              <span key={tag} className="mini-tag">#{tag}</span>
+            ))}
+            {record.tags.length > 3 && <span className="mini-tag">+{record.tags.length - 3}</span>}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderAccountView = (rec: StashRecord) => {
+    const site = str(rec.payload, 'site') || rec.title || t('untitled');
+    const url = str(rec.payload, 'url');
+    const remark = str(rec.payload, 'remark');
+    const customFields = arr(rec.payload, 'customFields');
+
+    return (
+      <div className="pc-account-view">
+        <div className="pc-account-hero">
+          <div className="pc-account-hero-icon">
+            <TypeIcon kind="account" size={28} />
+          </div>
+          <div className="pc-account-hero-main">
+            <h2>{site}</h2>
+            {rec.title && rec.title !== site && <div className="pc-account-subtitle">{rec.title}</div>}
+            {url && (
+              <div className="pc-account-url-row">
+                <button type="button" className="pc-url-btn" onClick={() => void openExternalUrl(url)}>
+                  <ExternalLink size={13} />
+                  <span>{url}</span>
+                </button>
+                <button type="button" className="icon-btn" title={t('copyUrl')} onClick={() => void copyValue(url, t('url'))}>
+                  <Copy size={13} />
+                </button>
+              </div>
+            )}
+            {rec.tags.length > 0 && (
+              <div className="pc-account-tags">
+                {rec.tags.map((tag) => <span key={tag} className="mini-tag">#{tag}</span>)}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <AccountCard record={rec} t={t} onCopied={notify} />
+
+        {remark && (
+          <div className="pc-detail-section">
+            <div className="pc-detail-section-head">
+              <span>{t('remark')}</span>
+              <button type="button" className="icon-btn" title={t('copy')} onClick={() => void copyValue(remark, t('remark'))}>
+                <Copy size={13} />
+              </button>
+            </div>
+            <p className="pc-remark-text">{remark}</p>
+          </div>
+        )}
+
+        {customFields.length > 0 && (
+          <div className="pc-detail-section">
+            <div className="pc-detail-section-head">
+              <span>{t('customFields')}</span>
+            </div>
+            <div className="pc-custom-list">
+              {customFields.map((field, idx) => (
+                <div className="pc-custom-row" key={idx}>
+                  <span className="pc-custom-name">{field.name || t('fieldName')}</span>
+                  <span className="pc-custom-val">{field.value || '—'}</span>
+                  {field.value && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title={t('copy')}
+                      onClick={() => void copyValue(field.value, field.name || t('fieldValue'))}
+                    >
+                      <Copy size={13} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const home = (
+    <div className="home-page">
+      <div className="workspace-topbar">
+        <div className="topbar-left">
+          <h1>{t('home')}</h1>
+          <div className="stat-pills">
+            <button
+              type="button"
+              className={`stat-pill ${filter === 'note' ? 'active' : ''}`}
+              onClick={() => setFilter(filter === 'note' ? 'all' : 'note')}
+            >
+              <TypeIcon kind="note" size={14} />
+              <span>{t('notes')}</span>
+              <strong>{stats?.notes ?? 0}</strong>
+            </button>
+            <button
+              type="button"
+              className={`stat-pill ${filter === 'account' ? 'active' : ''}`}
+              onClick={() => setFilter(filter === 'account' ? 'all' : 'account')}
+            >
+              <TypeIcon kind="account" size={14} />
+              <span>{t('accounts')}</span>
+              <strong>{stats?.accounts ?? 0}</strong>
+            </button>
+            <div className="stat-pill static">
+              <TypeIcon kind="archive" size={14} />
+              <span>{t('attachments')}</span>
+              <strong>{stats?.attachments ?? 0}</strong>
+            </div>
+          </div>
+        </div>
+        <div className="topbar-right">
+          <span className="shortcut-tip">{t('shortcutsHint')}</span>
+          <button type="button" className="primary" onClick={() => setModal({ kind: 'new' })}>
+            <Plus size={14} />{t('newRecord')}
+          </button>
+        </div>
+      </div>
 
       <section className="workspace">
         <div className="list-panel">
           <div className="panel-head">
             <div className="search-wrap">
               <Search size={15} />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('search')} />
+              <input
+                ref={searchInputRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('search')}
+              />
+              {query && (
+                <button type="button" className="search-clear-btn" onClick={() => setQuery('')} title={t('clear')}>
+                  <X size={13} />
+                </button>
+              )}
             </div>
-            <button className="icon-btn" title={t('recycleBin')} onClick={() => setModal({ kind: 'recycle' })}>
-              <Trash2 size={15} />
-              {stats && stats.deleted > 0 && <span className="badge">{stats.deleted}</span>}
-            </button>
           </div>
 
           <div className="filter-row">
-            {(['all', 'note', 'account'] as Filter[]).map((f) => (
-              <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>
-                {t(f === 'all' ? 'all' : f === 'note' ? 'notes' : 'accounts')}
+            {([
+              { key: 'all', label: t('all'), count: stats?.total ?? records.length },
+              { key: 'note', label: t('notes'), count: stats?.notes ?? 0 },
+              { key: 'account', label: t('accounts'), count: stats?.accounts ?? 0 },
+            ] as const).map((item) => (
+              <button
+                type="button"
+                key={item.key}
+                className={filter === item.key ? 'active' : ''}
+                onClick={() => setFilter(item.key)}
+              >
+                <span>{item.label}</span>
+                <small>{item.count}</small>
               </button>
             ))}
           </div>
 
           {allTags.length > 0 && (
             <div className="tag-row">
-              <span className="tag-row-label">{t('filterByTag')}</span>
               {allTags.map((tag) => (
-                <button key={tag} className={activeTag === tag ? 'active' : ''}
-                  onClick={() => setActiveTag(activeTag === tag ? null : tag)}>{tag}</button>
+                <button
+                  type="button"
+                  key={tag}
+                  className={activeTag === tag ? 'active' : ''}
+                  onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                >
+                  #{tag}
+                </button>
               ))}
-              {activeTag && <button className="ghost" onClick={() => setActiveTag(null)}>{t('clearFilter')}</button>}
+              {activeTag && (
+                <button type="button" className="ghost" onClick={() => setActiveTag(null)}>
+                  <X size={11} />{t('clearFilter')}
+                </button>
+              )}
             </div>
           )}
 
           <div className="record-list">
-            {visibleRecords.length === 0 && <div className="empty-hint">{t('noResult')}</div>}
-            {visibleRecords.map((record) => (
-              <div key={record.id} className={`record-entry ${detail?.id === record.id ? 'selected' : ''}`}>
-                <div className="record-entry-head" onClick={() => void openRecord(record.id)}>
-                  {record.type === 'note' ? (
-                    <>
-                      <span className="record-icon"><TypeIcon kind="note" size={17} /></span>
-                      <div className="record-main">
-                        <div className="record-title">{record.title || t('untitled')}</div>
-                        <div className="record-meta">{formatDate(record.updated_at)}</div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <span className="record-icon"><TypeIcon kind="account" size={17} /></span>
-                      <div className="record-main">
-                        <div className="record-title">{str(record.payload, 'site') || record.title || t('untitled')}</div>
-                        <div className="record-meta">{str(record.payload, 'url') || formatDate(record.updated_at)}</div>
-                      </div>
-                    </>
-                  )}
-                  <button className="icon-btn"
-                    title={record.pinned ? t('unpin') : t('pin')}
-                    onClick={(e) => { e.stopPropagation(); void togglePin(record); }}>
-                    {record.pinned ? <Pin size={14} className="pinned" /> : <PinOff size={14} />}
+            {visibleRecords.length === 0 ? (
+              <div className="empty-hint">
+                <p>{t('noResult')}</p>
+                {(query || activeTag || filter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => { setQuery(''); setActiveTag(null); setFilter('all'); }}
+                  >
+                    {t('clearFilter')}
                   </button>
-                </div>
-                {record.type === 'account' && (
-                  <AccountCard record={record} t={t} compact onCopied={notify} />
                 )}
               </div>
-            ))}
+            ) : pinnedRecords.length > 0 ? (
+              <>
+                <div className="list-section-title">
+                  <Pin size={11} /><span>{t('pinnedSection')}</span>
+                </div>
+                {pinnedRecords.map(renderRecordEntry)}
+                {regularRecords.length > 0 && (
+                  <>
+                    <div className="list-section-title">{t('allRecords')}</div>
+                    {regularRecords.map(renderRecordEntry)}
+                  </>
+                )}
+              </>
+            ) : (
+              regularRecords.map(renderRecordEntry)
+            )}
           </div>
         </div>
 
@@ -399,19 +689,83 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
           {detail ? (
             <>
               <div className="editor-actions">
-                <span className="save-state">{saveState === 'saving' ? t('saving') : t('saved')}</span>
-                <button className="icon-btn" title={detail.pinned ? t('unpin') : t('pin')}
-                  onClick={() => void togglePin(detail)}>
-                  {detail.pinned ? <Pin size={15} className="pinned" /> : <PinOff size={15} />}
-                </button>
-                <button className="danger" onClick={() => void handleDelete()}><Trash2 size={14} />{t('delete')}</button>
+                <div className="editor-meta-left">
+                  <span className="editor-type-badge">
+                    <TypeIcon kind={detail.type === 'account' ? 'account' : 'note'} size={14} />
+                    <span>{detail.type === 'account' ? t('accounts') : t('notes')}</span>
+                  </span>
+                  <span className="editor-timestamp">
+                    {t('updatedAt')} {formatDate(detail.updated_at)}
+                  </span>
+                  {detail.type === 'note' && (
+                    <span className="editor-char-count">
+                      {(str(detail.payload, 'text') || str(detail.payload, 'html')).length} {t('chars')}
+                    </span>
+                  )}
+                  <span className={`save-state ${saveState}`}>
+                    {saveState === 'saving' ? t('saving') : t('saved')}
+                  </span>
+                </div>
+
+                <div className="editor-meta-right">
+                  {detail.type === 'note' && (str(detail.payload, 'text') || str(detail.payload, 'html')) && (
+                    <button
+                      type="button"
+                      onClick={() => void copyValue(str(detail.payload, 'text') || str(detail.payload, 'html'), t('notes'))}
+                    >
+                      <Copy size={13} />{t('copyText')}
+                    </button>
+                  )}
+                  {detail.type === 'account' && (
+                    accountEditing ? (
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => { void flushSave().then(() => setAccountEditing(false)); }}
+                      >
+                        <Check size={14} />{t('done')}
+                      </button>
+                    ) : (
+                      <button type="button" className="edit-toggle-btn" onClick={() => setAccountEditing(true)}>
+                        <Pencil size={13} />{t('edit')}
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={detail.pinned ? t('unpin') : t('pin')}
+                    onClick={() => void togglePin(detail)}
+                  >
+                    {detail.pinned ? <Pin size={15} className="pinned" /> : <PinOff size={15} />}
+                  </button>
+                  <button type="button" className="danger" onClick={() => handleDelete(detail)}>
+                    <Trash2 size={14} />{t('delete')}
+                  </button>
+                </div>
               </div>
-              <RecordEditor record={detail} t={t} onPatch={updateDetail} onPayload={updatePayload} />
+
+              {detail.type === 'account' && !accountEditing ? (
+                <div className="pc-account-scroll">
+                  {renderAccountView(detail)}
+                </div>
+              ) : (
+                <RecordEditor record={detail} t={t} onPatch={updateDetail} onPayload={updatePayload} />
+              )}
             </>
           ) : (
             <div className="editor-empty">
-              <div className="empty-mark">匣</div>
+              <div className="empty-mark"><TypeIcon kind="brand" size={30} /></div>
               <p>{t('noSelection')}</p>
+              <div className="empty-actions">
+                <button type="button" onClick={() => void createRecord('note')}>
+                  <TypeIcon kind="note" size={15} />{t('newNote')}
+                </button>
+                <button type="button" onClick={() => void createRecord('account')}>
+                  <TypeIcon kind="account" size={15} />{t('newAccount')}
+                </button>
+              </div>
+              <span className="empty-shortcut">{t('shortcutsHint')}</span>
             </div>
           )}
         </div>
@@ -420,102 +774,171 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   );
 
   const settings = (
-    <div className="settings-page">
-      <section className="settings-card">
-        <h3>{t('appearSection')}</h3>
-        <div className="setting-row">
-          <div><div className="setting-title">{t('language')}</div><div className="setting-desc">中文 / English</div></div>
-          <div className="segmented">
-            <button className={lang === 'zh' ? 'active' : ''} onClick={() => onLang('zh')}><Languages size={14} /> 中文</button>
-            <button className={lang === 'en' ? 'active' : ''} onClick={() => onLang('en')}>English</button>
+    <div className="settings-scroll">
+      <header className="page-head">
+        <h1>{t('settings')}</h1>
+        <span className="page-sub">{t('dataSection')}</span>
+      </header>
+      <div className="settings-page">
+        <div className="settings-grid">
+          <section className="settings-card">
+            <h3>{t('appearSection')}</h3>
+            <div className="setting-row">
+              <div><div className="setting-title">{t('language')}</div><div className="setting-desc">中文 / English</div></div>
+              <div className="segmented">
+                <button type="button" className={lang === 'zh' ? 'active' : ''} onClick={() => onLang('zh')}><Languages size={14} /> 中文</button>
+                <button type="button" className={lang === 'en' ? 'active' : ''} onClick={() => onLang('en')}>English</button>
+              </div>
+            </div>
+            <div className="setting-row">
+              <div><div className="setting-title">{t('theme')}</div><div className="setting-desc">{theme === 'dark' ? t('darkTheme') : t('lightTheme')}</div></div>
+              <div className="segmented">
+                <button type="button" className={theme === 'light' ? 'active' : ''} onClick={() => onTheme('light')}><Sun size={14} />{t('lightTheme')}</button>
+                <button type="button" className={theme === 'dark' ? 'active' : ''} onClick={() => onTheme('dark')}><Moon size={14} />{t('darkTheme')}</button>
+              </div>
+            </div>
+          </section>
+
+          <section className="settings-card">
+            <h3>{t('dataSection')}</h3>
+            <p className="settings-hint">{t('dataHint')}</p>
+            <div className="setting-row">
+              <div><div className="setting-title">{t('exportData')}</div><div className="setting-desc">.stashnote</div></div>
+              <button type="button" className="primary" onClick={() => void handleExport()}><Download size={14} />{t('exportData')}</button>
+            </div>
+            <div className="setting-row">
+              <div><div className="setting-title">{t('importData')}</div><div className="setting-desc">{t('merge')} / {t('replace')}</div></div>
+              <button type="button" onClick={() => void handleImport()}><Upload size={14} />{t('importData')}</button>
+            </div>
+            <div className="setting-row">
+              <div><div className="setting-title">{t('recycleBin')}</div><div className="setting-desc">{stats?.deleted ?? 0} {t('records')}</div></div>
+              <button type="button" onClick={() => setModal({ kind: 'recycle' })}><Trash2 size={14} />{t('recycleBin')}</button>
+            </div>
+          </section>
+        </div>
+
+        <section className="settings-card">
+          <h3>{t('stats')}</h3>
+          <div className="pc-stat-cards">
+            <div><span>{t('records')}</span><strong>{stats?.total ?? 0}</strong></div>
+            <div><span>{t('notes')}</span><strong>{stats?.notes ?? 0}</strong></div>
+            <div><span>{t('accounts')}</span><strong>{stats?.accounts ?? 0}</strong></div>
+            <div><span>{t('attachments')}</span><strong>{stats?.attachments ?? 0}</strong></div>
           </div>
-        </div>
-        <div className="setting-row">
-          <div><div className="setting-title">{t('theme')}</div><div className="setting-desc">{theme === 'dark' ? t('darkTheme') : t('lightTheme')}</div></div>
-          <div className="segmented">
-            <button className={theme === 'light' ? 'active' : ''} onClick={() => onTheme('light')}><Sun size={14} />{t('lightTheme')}</button>
-            <button className={theme === 'dark' ? 'active' : ''} onClick={() => onTheme('dark')}><Moon size={14} />{t('darkTheme')}</button>
+          <div className="setting-row">
+            <div className="setting-title">{t('dbPath')}</div>
+            <button
+              type="button"
+              className="copy-code-btn"
+              onClick={() => stats?.db_path && void copyValue(stats.db_path, t('dbPath'))}
+            >
+              <code>{stats?.db_path ?? '—'}</code>
+              <Copy size={13} />
+            </button>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section className="settings-card">
-        <h3>{t('dataSection')}</h3>
-        <p className="settings-hint">{t('dataHint')}</p>
-        <div className="setting-row">
-          <div><div className="setting-title">{t('exportData')}</div><div className="setting-desc">.stashnote</div></div>
-          <button className="primary" onClick={() => void handleExport()}><Download size={14} />{t('exportData')}</button>
-        </div>
-        <div className="setting-row">
-          <div><div className="setting-title">{t('importData')}</div><div className="setting-desc">{t('merge')} / {t('replace')}</div></div>
-          <button onClick={() => void handleImport()}><Upload size={14} />{t('importData')}</button>
-        </div>
-        <div className="setting-row">
-          <div><div className="setting-title">{t('recycleBin')}</div><div className="setting-desc">{stats?.deleted ?? 0} {t('records')}</div></div>
-          <button onClick={() => setModal({ kind: 'recycle' })}><Trash2 size={14} />{t('recycleBin')}</button>
-        </div>
-      </section>
+        <section className="settings-card warning">
+          <h3>{t('securitySection')}</h3>
+          <p><AlertTriangle size={15} /> {t('plainTextWarning')}</p>
+        </section>
 
-      <section className="settings-card">
-        <h3>{t('stats')}</h3>
-        <div className="setting-row"><div className="setting-title">{t('records')}</div><strong>{stats?.total ?? 0}</strong></div>
-        <div className="setting-row"><div className="setting-title">{t('notes')}</div><strong>{stats?.notes ?? 0}</strong></div>
-        <div className="setting-row"><div className="setting-title">{t('accounts')}</div><strong>{stats?.accounts ?? 0}</strong></div>
-        <div className="setting-row"><div className="setting-title">{t('dbPath')}</div><code>{stats?.db_path ?? '—'}</code></div>
-      </section>
-
-      <section className="settings-card warning">
-        <h3>{t('securitySection')}</h3>
-        <p><AlertTriangle size={15} /> {t('plainTextWarning')}</p>
-      </section>
-
-      <section className="settings-card">
-        <h3>{t('about')}</h3>
-        <div className="setting-row"><div className="setting-title">{t('appName')}</div><span>StashNote</span></div>
-        <div className="setting-row"><div className="setting-title">{t('version')}</div><span>0.1.0</span></div>
-        <div className="setting-row"><div className="setting-title">{t('deviceId')}</div><DeviceId /></div>
-      </section>
+        <section className="settings-card">
+          <h3>{t('about')}</h3>
+          <div className="setting-row"><div className="setting-title">{t('appName')}</div><span>StashNote</span></div>
+          <div className="setting-row"><div className="setting-title">{t('version')}</div><span>0.1.0</span></div>
+          <div className="setting-row">
+            <div className="setting-title">{t('deviceId')}</div>
+            <button
+              type="button"
+              className="copy-code-btn"
+              onClick={() => deviceId && deviceId !== '—' && void copyValue(deviceId, t('deviceId'))}
+            >
+              <code>{deviceId || '—'}</code>
+              <Copy size={13} />
+            </button>
+          </div>
+        </section>
+      </div>
     </div>
   );
 
   return (
     <div className="desktop-app">
       <nav className="nav-rail">
-        <div className="brand"><span className="brand-mark"><TypeIcon kind="brand" size={22} /></span><span>{t('appName')}<small>StashNote</small></span></div>
-        <button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}>
-          <Home size={17} />{t('home')}
+        <div className="brand">
+          <span className="brand-mark"><TypeIcon kind="brand" size={22} /></span>
+          <span>{t('appName')}<small>StashNote</small></span>
+        </div>
+
+        <button type="button" className="primary rail-new-btn" onClick={() => setModal({ kind: 'new' })}>
+          <Plus size={16} /><span>{t('newRecord')}</span>
         </button>
-        <button className={page === 'settings' ? 'active' : ''} onClick={() => setPage('settings')}>
-          <SettingsIcon size={17} />{t('settings')}
+
+        <button type="button" className={`rail-nav-btn ${page === 'home' ? 'active' : ''}`} onClick={() => goToPage('home')}>
+          <Home size={17} />
+          <span className="rail-nav-label">{t('home')}</span>
+          {stats && <span className="rail-count">{stats.total}</span>}
         </button>
-        <div className="nav-foot">
-          <Info size={13} />
-          <span>v0.1.0 · {t('plainTextWarning').slice(0, 6)}</span>
+        <button type="button" className={`rail-nav-btn ${page === 'settings' ? 'active' : ''}`} onClick={() => goToPage('settings')}>
+          <SettingsIcon size={17} />
+          <span className="rail-nav-label">{t('settings')}</span>
+        </button>
+
+        <div className="rail-bottom">
+          <button type="button" className="rail-nav-btn" onClick={() => setModal({ kind: 'recycle' })}>
+            <Trash2 size={16} />
+            <span className="rail-nav-label">{t('recycleBin')}</span>
+            {stats && stats.deleted > 0 && <span className="rail-count warn">{stats.deleted}</span>}
+          </button>
+
+          <div className="rail-quick-row">
+            <button
+              type="button"
+              className="icon-btn"
+              title={t('theme')}
+              onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+            <button
+              type="button"
+              className="rail-lang-btn"
+              onClick={() => onLang(lang === 'zh' ? 'en' : 'zh')}
+            >
+              <Languages size={14} />{lang === 'zh' ? 'EN' : '中文'}
+            </button>
+          </div>
+
+          <div className="nav-foot">
+            <Info size={13} />
+            <span>v0.1.0 · {t('plainTextWarning').slice(0, 6)}</span>
+          </div>
         </div>
       </nav>
 
-      <main className="desktop-main">
-        <header className="page-head">
-          <h1>{t(page)}</h1>
-          <span className="page-sub">{page === 'home' ? t('recent') : t('dataSection')}</span>
-        </header>
+      <main className={`desktop-main ${page === 'home' ? 'is-home' : ''}`}>
         {page === 'home' ? home : settings}
       </main>
 
       {toast && (
         <div className={`toast ${toast.error ? 'error' : ''}`}>
-          {toast.error ? <AlertTriangle size={16} /> : <Check size={16} />}{toast.text}
+          {toast.error ? <AlertTriangle size={16} /> : <Check size={16} />}
+          <span>{toast.text}</span>
         </div>
       )}
 
       {confirm && (
         <div className="modal-backdrop" onClick={() => setConfirm(null)}>
           <div className="modal confirm-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head"><h3>{confirm.title}</h3><button onClick={() => setConfirm(null)}><X size={17} /></button></div>
+            <div className="modal-head">
+              <h3>{confirm.title}</h3>
+              <button type="button" onClick={() => setConfirm(null)}><X size={17} /></button>
+            </div>
             <p>{confirm.message}</p>
             <div className="modal-actions">
-              <button onClick={() => setConfirm(null)}>{t('cancel')}</button>
-              <button className={confirm.danger ? 'danger' : 'primary'} onClick={() => {
+              <button type="button" onClick={() => setConfirm(null)}>{t('cancel')}</button>
+              <button type="button" className={confirm.danger ? 'danger' : 'primary'} onClick={() => {
                 const action = confirm.action;
                 setConfirm(null);
                 void action();
@@ -528,15 +951,18 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       {modal?.kind === 'new' && (
         <div className="modal-backdrop" onClick={() => setModal(null)}>
           <div className="modal new-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head"><h3>{t('newRecord')}</h3><button onClick={() => setModal(null)}><X size={17} /></button></div>
+            <div className="modal-head">
+              <h3>{t('newRecord')}</h3>
+              <button type="button" onClick={() => setModal(null)}><X size={17} /></button>
+            </div>
             <p>{t('chooseType')}</p>
             <div className="type-choices">
-              <button className="type-choice" onClick={() => void createRecord('note')}>
+              <button type="button" className="type-choice" onClick={() => void createRecord('note')}>
                 <TypeIcon kind="note" size={30} />
                 <strong>{t('newNote')}</strong>
                 <span>{t('noteDesc')}</span>
               </button>
-              <button className="type-choice" onClick={() => void createRecord('account')}>
+              <button type="button" className="type-choice" onClick={() => void createRecord('account')}>
                 <TypeIcon kind="account" size={30} />
                 <strong>{t('newAccount')}</strong>
                 <span>{t('accountDesc')}</span>
@@ -549,12 +975,15 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       {modal?.kind === 'import' && (
         <div className="modal-backdrop" onClick={() => setModal(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head"><h3>{t('importTitle')}</h3><button onClick={() => setModal(null)}><X size={17} /></button></div>
+            <div className="modal-head">
+              <h3>{t('importTitle')}</h3>
+              <button type="button" onClick={() => setModal(null)}><X size={17} /></button>
+            </div>
             <p>{t('importHint')}</p>
             <div className="modal-actions">
-              <button onClick={() => setModal(null)}>{t('cancel')}</button>
-              <button onClick={() => void applyImport('merge')}>{t('merge')}</button>
-              <button className="danger" onClick={() => void applyImport('replace')}>{t('replace')}</button>
+              <button type="button" onClick={() => setModal(null)}>{t('cancel')}</button>
+              <button type="button" onClick={() => applyImport('merge')}>{t('merge')}</button>
+              <button type="button" className="danger" onClick={() => applyImport('replace')}>{t('replace')}</button>
             </div>
           </div>
         </div>
@@ -563,18 +992,28 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       {modal?.kind === 'recycle' && (
         <div className="modal-backdrop" onClick={() => setModal(null)}>
           <div className="modal wide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head"><h3>{t('recycleBin')}</h3><button onClick={() => setModal(null)}><X size={17} /></button></div>
+            <div className="modal-head">
+              <h3>{t('recycleBin')}</h3>
+              <button type="button" onClick={() => setModal(null)}><X size={17} /></button>
+            </div>
             {deleted.length === 0 ? <p>{t('noDeleted')}</p> : (
               <div className="deleted-list">
                 {deleted.map((record) => (
                   <div className="deleted-item" key={record.id}>
-                    <div>
-                      <strong>{record.title || t('untitled')}</strong>
-                      <small>{formatDate(record.deleted_at ?? record.updated_at)}</small>
+                    <div className="deleted-info">
+                      <TypeIcon kind={record.type === 'account' ? 'account' : 'note'} size={17} />
+                      <div>
+                        <strong>{record.title || str(record.payload, 'site') || t('untitled')}</strong>
+                        <small>{formatDate(record.deleted_at ?? record.updated_at)}</small>
+                      </div>
                     </div>
                     <div className="deleted-actions">
-                      <button onClick={() => void restore(record.id)}><RotateCcw size={14} />{t('restore')}</button>
-                      <button className="danger" onClick={() => void permanentDelete(record.id)}><Trash2 size={14} />{t('permanentDelete')}</button>
+                      <button type="button" onClick={() => restore(record.id)}>
+                        <RotateCcw size={14} />{t('restore')}
+                      </button>
+                      <button type="button" className="danger" onClick={() => permanentDelete(record.id)}>
+                        <Trash2 size={14} />{t('permanentDelete')}
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -585,12 +1024,4 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       )}
     </div>
   );
-}
-
-function DeviceId() {
-  const [id, setId] = useState('');
-  useEffect(() => {
-    api.getDeviceId().then(setId).catch(() => setId('—'));
-  }, []);
-  return <code>{id || '—'}</code>;
 }

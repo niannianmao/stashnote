@@ -106,7 +106,7 @@
   color: #fff;
 }
 
-.icon-btn {
+.mobile-app .icon-btn {
   border: none;
   background: transparent;
   min-width: 40px;
@@ -118,9 +118,9 @@
   justify-content: center;
   border-radius: 10px;
 }
-.icon-btn:active { background: var(--surface-hover); }
-.icon-btn.danger-icon { color: var(--danger); }
-.pinned { color: var(--accent); fill: var(--accent-soft); }
+.mobile-app .icon-btn:active { background: var(--surface-hover); }
+.mobile-app .icon-btn.danger-icon { color: var(--danger); }
+.mobile-app .pinned { color: var(--accent); fill: var(--accent-soft); }
 
 /* Sticky Search & Filter Zone */
 .mobile-sticky-filters {
@@ -1093,7 +1093,7 @@
 }
 
 /* Toast */
-.toast {
+.mobile-app .toast {
   position: fixed;
   bottom: calc(74px + env(safe-area-inset-bottom));
   left: 50%;
@@ -1110,27 +1110,27 @@
   max-width: calc(100% - 32px);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
 }
-.toast span {
+.mobile-app .toast span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:root[data-theme="dark"] .toast { color: #15181c; }
-.toast.error { background: var(--danger); color: #fff; }
+:root[data-theme="dark"] .mobile-app .toast { color: #15181c; }
+.mobile-app .toast.error { background: var(--danger); color: #fff; }
 
 /* Record Editor Overrides for Mobile Touch Ergonomics */
-.record-editor {
+.mobile-app .record-editor {
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
-.editor-head {
+.mobile-app .editor-head {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.editor-title {
+.mobile-app .editor-title {
   width: 100%;
   font-size: 18px;
   font-weight: 600;
@@ -1140,7 +1140,7 @@
   background: transparent;
   padding: 8px 2px;
 }
-.plain-editor {
+.mobile-app .plain-editor {
   flex: 1;
   width: 100%;
   min-height: 44dvh;
@@ -1153,11 +1153,11 @@
   background: var(--surface);
   color: var(--text-main);
 }
-.tag-picker {
+.mobile-app .tag-picker {
   position: relative;
   width: 100%;
 }
-.tag-picker-control {
+.mobile-app .tag-picker-control {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1168,14 +1168,14 @@
   background: var(--surface);
   cursor: pointer;
 }
-.tag-picker-values {
+.mobile-app .tag-picker-values {
   flex: 1;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-.tag-placeholder { font-size: 13px; color: var(--text-faint); }
-.tag-chip {
+.mobile-app .tag-placeholder { font-size: 13px; color: var(--text-faint); }
+.mobile-app .tag-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1185,7 +1185,7 @@
   color: var(--accent);
   border-radius: 14px;
 }
-.tag-chip button {
+.mobile-app .tag-chip button {
   border: none;
   background: transparent;
   padding: 2px;
@@ -1193,9 +1193,9 @@
   color: inherit;
   display: inline-flex;
 }
-.tag-picker-control > svg { color: var(--text-faint); transition: transform 0.15s; }
-.tag-picker-control > svg.rotated { transform: rotate(180deg); }
-.tag-picker-menu {
+.mobile-app .tag-picker-control > svg { color: var(--text-faint); transition: transform 0.15s; }
+.mobile-app .tag-picker-control > svg.rotated { transform: rotate(180deg); }
+.mobile-app .tag-picker-menu {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
@@ -1209,7 +1209,7 @@
   overflow-y: auto;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
-.tag-picker-menu > button {
+.mobile-app .tag-picker-menu > button {
   width: 100%;
   min-height: 40px;
   border: none;
@@ -1219,75 +1219,75 @@
   padding: 8px 10px;
   border-radius: 8px;
 }
-.tag-menu-empty { font-size: 12px; color: var(--text-faint); padding: 8px 10px; }
-.tag-custom {
+.mobile-app .tag-menu-empty { font-size: 12px; color: var(--text-faint); padding: 8px 10px; }
+.mobile-app .tag-custom {
   display: flex;
   gap: 8px;
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
-.tag-custom input {
+.mobile-app .tag-custom input {
   flex: 1;
   min-height: 40px;
   font-size: 15px;
   padding: 6px 10px;
 }
-.tag-custom button {
+.mobile-app .tag-custom button {
   min-width: 42px;
   min-height: 40px;
   justify-content: center;
 }
 
-.account-form {
+.mobile-app .account-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
-.form-section-title {
+.mobile-app .form-section-title {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
   margin-bottom: 8px;
 }
-.form-grid {
+.mobile-app .form-grid {
   display: grid;
   grid-template-columns: 1fr;
   gap: 10px;
 }
-.form-grid label.full { grid-column: 1 / -1; }
-.form-grid label {
+.mobile-app .form-grid label.full { grid-column: 1 / -1; }
+.mobile-app .form-grid label {
   display: flex;
   flex-direction: column;
   gap: 5px;
   font-size: 12px;
   color: var(--text-muted);
 }
-.form-grid input {
+.mobile-app .form-grid input {
   width: 100%;
   min-height: 44px;
   font-size: 15px;
   border-radius: 10px;
 }
-.account-form > .form-section > textarea {
+.mobile-app .account-form > .form-section > textarea {
   width: 100%;
   font-size: 15px;
   line-height: 1.6;
   resize: vertical;
   border-radius: 10px;
 }
-.credential-editor-list {
+.mobile-app .credential-editor-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.credential-editor {
+.mobile-app .credential-editor {
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 12px 14px;
   background: var(--surface);
 }
-.credential-editor-head {
+.mobile-app .credential-editor-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1296,24 +1296,24 @@
   color: var(--text-faint);
   margin-bottom: 8px;
 }
-.custom-fields {
+.mobile-app .custom-fields {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.field-row {
+.mobile-app .field-row {
   display: grid;
   grid-template-columns: 1fr 1.2fr auto;
   gap: 6px;
   align-items: center;
 }
-.field-row input {
+.mobile-app .field-row input {
   min-width: 0;
   min-height: 42px;
   font-size: 14px;
   border-radius: 10px;
 }
-.add-field {
+.mobile-app .add-field {
   min-height: 42px;
   font-size: 13px;
   padding: 8px 14px;
@@ -1323,12 +1323,12 @@
   justify-content: center;
   gap: 6px;
 }
-button.danger {
+.mobile-app button.danger {
   color: var(--danger);
   border-color: var(--danger-border);
 }
-button.danger:hover { background: var(--danger-soft); }
-button.primary {
+.mobile-app button.danger:hover { background: var(--danger-soft); }
+.mobile-app button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;

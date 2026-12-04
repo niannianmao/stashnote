@@ -112,6 +112,9 @@ const dict = {
     exportHint: '导出为 .stashnote 归档包',
     importHintShort: '从 .stashnote 归档包恢复或合并',
     clear: '清空',
+    chars: '字',
+    updatedAt: '更新于',
+    shortcutsHint: 'Ctrl+N 新建 · Ctrl+K 搜索 · Ctrl+S 保存',
   },
   en: {
     appName: 'StashNote',
@@ -224,6 +227,9 @@ const dict = {
     exportHint: 'Export as a .stashnote archive',
     importHintShort: 'Restore or merge from a .stashnote file',
     clear: 'Clear',
+    chars: 'chars',
+    updatedAt: 'Updated',
+    shortcutsHint: 'Ctrl+N New · Ctrl+K Search · Ctrl+S Save',
   },
 } as const;
 
