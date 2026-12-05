@@ -4,7 +4,8 @@ import { readFile, writeFile } from '@tauri-apps/plugin-fs';
 import {
   Home, Settings as SettingsIcon, Pin, PinOff, Trash2,
   RotateCcw, Download, Upload, Languages, Sun, Moon, Search, Plus, X,
-  AlertTriangle, Check, Info, Copy, ExternalLink, Pencil, Cloud, RefreshCw, FolderOpen, Tag,
+  AlertTriangle, Check, Info, Copy, ExternalLink, Pencil, Cloud, RefreshCw, FolderOpen,
+  SlidersHorizontal, Tag,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
@@ -70,7 +71,9 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [tagFilterOpen, setTagFilterOpen] = useState(false);
+  const [tagSearch, setTagSearch] = useState('');
   const [editingTag, setEditingTag] = useState<{ name: string; value: string } | null>(null);
   const [detail, setDetail] = useState<StashRecord | null>(null);
   const [accountEditing, setAccountEditing] = useState(false);
@@ -94,6 +97,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const toastTimer = useRef<number | null>(null);
   const detailRef = useRef<StashRecord | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const tagFilterRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     detailRef.current = detail;
@@ -131,7 +135,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       setStats(stat);
       setDeleted(deletedList);
       setTagStats(tagsList);
-      setActiveTag((prev) => (prev && !tagsList.some((item) => item.name === prev) ? null : prev));
+      setActiveTags((prev) => {
+        const next = prev.filter((tag) => tagsList.some((item) => item.name === tag));
+        return next.length === prev.length ? prev : next;
+      });
     } catch (e) {
       notify(String(e), true);
     }
@@ -192,7 +199,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         id: null,
         type,
         title: t('untitled'),
-        tags: activeTag ? [activeTag] : [],
+        tags: [...activeTags],
         payload,
         search_text: type === 'note' ? '' : t('untitled'),
       });
@@ -207,7 +214,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     } catch (e) {
       notify(String(e), true);
     }
-  }, [flushSave, t, refresh, notify, activeTag]);
+  }, [flushSave, t, refresh, notify, activeTags]);
 
   useEffect(() => {
     if (!detail?.id) return;
@@ -364,14 +371,14 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       await flushSave();
       await api.renameTag(oldTag, trimmed);
       setEditingTag(null);
-      if (activeTag === oldTag) setActiveTag(trimmed);
+      setActiveTags((prev) => Array.from(new Set(prev.map((tag) => (tag === oldTag ? trimmed : tag)))));
       await syncOpenDetail();
       await refresh();
       notify(t('tagRenamed'));
     } catch (e) {
       notify(String(e), true);
     }
-  }, [flushSave, activeTag, syncOpenDetail, refresh, notify, t]);
+  }, [flushSave, syncOpenDetail, refresh, notify, t]);
 
   const handleDeleteTag = useCallback((tag: string) => {
     setConfirm({
@@ -383,7 +390,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
           await flushSave();
           await api.deleteTag(tag);
           if (editingTag?.name === tag) setEditingTag(null);
-          if (activeTag === tag) setActiveTag(null);
+          setActiveTags((prev) => prev.filter((item) => item !== tag));
           await syncOpenDetail();
           await refresh();
           notify(t('tagDeleted'));
@@ -392,7 +399,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         }
       },
     });
-  }, [flushSave, editingTag, activeTag, syncOpenDetail, refresh, notify, t]);
+  }, [flushSave, editingTag, syncOpenDetail, refresh, notify, t]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -492,6 +499,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         if (confirm) { setConfirm(null); return; }
         if (conflict) { setConflict(null); return; }
         if (modal) { setModal(null); setEditingTag(null); return; }
+        if (tagFilterOpen) { setTagFilterOpen(false); return; }
         if (document.activeElement === searchInputRef.current) {
           if (query) {
             setQuery('');
@@ -507,13 +515,40 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirm, conflict, modal, query, accountEditing, flushSave]);
+  }, [confirm, conflict, modal, tagFilterOpen, query, accountEditing, flushSave]);
 
-  const allTags = useMemo(() => tagStats.map((item) => item.name), [tagStats]);
+  useEffect(() => {
+    if (!tagFilterOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (tagFilterRef.current && !tagFilterRef.current.contains(e.target as Node)) {
+        setTagFilterOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [tagFilterOpen]);
+
+  const toggleFilterTag = useCallback((tag: string) => {
+    setActiveTags((prev) => (prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]));
+  }, []);
+
+  const sortedTagStats = useMemo(
+    () => [...tagStats].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+    [tagStats],
+  );
+
+  const filteredTagStats = useMemo(() => {
+    const keyword = tagSearch.trim().toLowerCase();
+    return keyword
+      ? sortedTagStats.filter((item) => item.name.toLowerCase().includes(keyword))
+      : sortedTagStats;
+  }, [sortedTagStats, tagSearch]);
 
   const visibleRecords = useMemo(
-    () => (activeTag ? records.filter((r) => r.tags.includes(activeTag)) : records),
-    [records, activeTag],
+    () => (activeTags.length > 0
+      ? records.filter((r) => activeTags.every((tag) => r.tags.includes(tag)))
+      : records),
+    [records, activeTags],
   );
 
   const pinnedRecords = useMemo(() => visibleRecords.filter((r) => r.pinned), [visibleRecords]);
@@ -589,10 +624,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
               <button
                 type="button"
                 key={tag}
-                className={`mini-tag ${activeTag === tag ? 'active' : ''}`}
+                className={`mini-tag ${activeTags.includes(tag) ? 'active' : ''}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setActiveTag(activeTag === tag ? null : tag);
+                  toggleFilterTag(tag);
                 }}
               >
                 #{tag}
@@ -637,8 +672,8 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                   <button
                     type="button"
                     key={tag}
-                    className={`mini-tag ${activeTag === tag ? 'active' : ''}`}
-                    onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                    className={`mini-tag ${activeTags.includes(tag) ? 'active' : ''}`}
+                    onClick={() => toggleFilterTag(tag)}
                   >
                     #{tag}
                   </button>
@@ -767,40 +802,154 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
             ))}
           </div>
 
-          {allTags.length > 0 && (
-            <div className="tag-bar">
-              <div className="tag-row">
-                {allTags.map((tag) => (
+          {tagStats.length > 0 && (
+            <div className="tag-filter-wrap" ref={tagFilterRef}>
+              <div className="tag-bar">
+                <div className="tag-row">
+                  {activeTags.length > 0 ? (
+                    activeTags.map((tag) => (
+                      <button
+                        type="button"
+                        key={tag}
+                        className="active removable"
+                        onClick={() => toggleFilterTag(tag)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setEditingTag({ name: tag, value: tag });
+                          setModal({ kind: 'tags' });
+                        }}
+                      >
+                        <span>#{tag}</span>
+                        <X size={10} />
+                      </button>
+                    ))
+                  ) : (
+                    sortedTagStats.slice(0, 5).map((item) => (
+                      <button
+                        type="button"
+                        key={item.name}
+                        onClick={() => toggleFilterTag(item.name)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setEditingTag({ name: item.name, value: item.name });
+                          setModal({ kind: 'tags' });
+                        }}
+                      >
+                        #{item.name}
+                      </button>
+                    ))
+                  )}
+                </div>
+                <div className="tag-bar-actions">
+                  {activeTags.length > 0 && (
+                    <button
+                      type="button"
+                      className="icon-btn tag-clear-icon"
+                      title={t('clearFilter')}
+                      onClick={() => setActiveTags([])}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    key={tag}
-                    className={activeTag === tag ? 'active' : ''}
-                    onClick={() => setActiveTag(activeTag === tag ? null : tag)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setEditingTag({ name: tag, value: tag });
+                    className={`tag-filter-trigger ${tagFilterOpen || activeTags.length > 0 ? 'active' : ''}`}
+                    onClick={() => {
+                      setTagSearch('');
+                      setTagFilterOpen((prev) => !prev);
+                    }}
+                  >
+                    <SlidersHorizontal size={12} />
+                    <span>{activeTags.length > 0 ? activeTags.length : t('filterByTag')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn tag-manage-btn"
+                    title={t('manageTags')}
+                    onClick={() => {
+                      setTagFilterOpen(false);
+                      setEditingTag(null);
                       setModal({ kind: 'tags' });
                     }}
                   >
-                    #{tag}
+                    <Tag size={13} />
                   </button>
-                ))}
+                </div>
               </div>
-              <div className="tag-bar-actions">
-                {activeTag && (
-                  <button type="button" className="tag-clear-btn" onClick={() => setActiveTag(null)}>
-                    <X size={11} />{t('clearFilter')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="icon-btn tag-manage-btn"
-                  title={t('manageTags')}
-                  onClick={() => { setEditingTag(null); setModal({ kind: 'tags' }); }}
-                >
-                  <Tag size={13} />
-                </button>
-              </div>
+
+              {tagFilterOpen && (
+                <div className="tag-filter-popover">
+                  <div className="tag-popover-search">
+                    <Search size={13} />
+                    <input
+                      autoFocus
+                      value={tagSearch}
+                      onChange={(e) => setTagSearch(e.target.value)}
+                      placeholder={t('searchTagFilter')}
+                    />
+                    {tagSearch && (
+                      <button type="button" className="icon-btn" onClick={() => setTagSearch('')}>
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="tag-popover-meta">
+                    <span>{t('allSelectedMatch')}</span>
+                    <strong>{t('matchedCount').replace('{count}', String(visibleRecords.length))}</strong>
+                  </div>
+                  <div className="tag-popover-wall">
+                    {filteredTagStats.length > 0 ? (
+                      filteredTagStats.map((item) => {
+                        const selected = activeTags.includes(item.name);
+                        return (
+                          <button
+                            type="button"
+                            key={item.name}
+                            className={`tag-popover-chip ${selected ? 'selected' : ''}`}
+                            onClick={() => toggleFilterTag(item.name)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setTagFilterOpen(false);
+                              setEditingTag({ name: item.name, value: item.name });
+                              setModal({ kind: 'tags' });
+                            }}
+                          >
+                            {selected && <Check size={11} />}
+                            <span>#{item.name}</span>
+                            <small>{item.count}</small>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div className="tag-popover-empty">{t('noResult')}</div>
+                    )}
+                  </div>
+                  <div className="tag-popover-foot">
+                    <button
+                      type="button"
+                      disabled={activeTags.length === 0}
+                      onClick={() => setActiveTags([])}
+                    >
+                      {t('clearFilter')}
+                    </button>
+                    <div className="tag-popover-foot-right">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTagFilterOpen(false);
+                          setEditingTag(null);
+                          setModal({ kind: 'tags' });
+                        }}
+                      >
+                        <Tag size={12} />{t('manageTags')}
+                      </button>
+                      <button type="button" className="primary" onClick={() => setTagFilterOpen(false)}>
+                        {t('done')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -808,10 +957,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
             {visibleRecords.length === 0 ? (
               <div className="empty-hint">
                 <p>{t('noResult')}</p>
-                {(query || activeTag || filter !== 'all') && (
+                {(query || activeTags.length > 0 || filter !== 'all') && (
                   <button
                     type="button"
-                    onClick={() => { setQuery(''); setActiveTag(null); setFilter('all'); }}
+                    onClick={() => { setQuery(''); setActiveTags([]); setFilter('all'); }}
                   >
                     {t('clearFilter')}
                   </button>

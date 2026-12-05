@@ -6,7 +6,7 @@ import {
   ArrowLeft, AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp,
   Copy, Download, ExternalLink, Eye, EyeOff, Home, Info, Moon,
   MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
-  Settings as SettingsIcon, Sun, Tag, Trash2, Upload, X, Cloud, RefreshCw,
+  Settings as SettingsIcon, SlidersHorizontal, Sun, Tag, Trash2, Upload, X, Cloud, RefreshCw,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
@@ -26,6 +26,7 @@ type Modal =
   | { kind: 'import'; data: string }
   | { kind: 'recycle' }
   | { kind: 'tags' }
+  | { kind: 'tagFilter' }
   | { kind: 'actions'; record: StashRecord }
   | null;
 type ConfirmState = { title: string; message: string; danger?: boolean; action: () => Promise<void> } | null;
@@ -129,7 +130,8 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [filter, setFilter] = useState<'all' | RecordType>('all');
-  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [tagSearch, setTagSearch] = useState('');
   const [editingTag, setEditingTag] = useState<{ name: string; value: string } | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
@@ -178,7 +180,10 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       setStats(stat);
       setDeleted(deletedList);
       setTagStats(tagsList);
-      setActiveTag((prev) => (prev && !tagsList.some((item) => item.name === prev) ? null : prev));
+      setActiveTags((prev) => {
+        const next = prev.filter((tag) => tagsList.some((item) => item.name === tag));
+        return next.length === prev.length ? prev : next;
+      });
     } catch (e) {
       notify(String(e), true);
     }
@@ -406,7 +411,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       return;
     }
     if (tab === 'settings') { setTab('home'); return; }
-    if (activeTag) { setActiveTag(null); return; }
+    if (activeTags.length > 0) { setActiveTags([]); return; }
     if (query) { setQuery(''); return; }
     if (filter !== 'all') { setFilter('all'); return; }
     setConfirm({
@@ -415,7 +420,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       danger: true,
       action: async () => { await exit(0); },
     });
-  }, [confirm, conflict, modal, editingTag, detail, editing, tab, activeTag, query, filter, t, finishEditing, exitDetail]);
+  }, [confirm, conflict, modal, editingTag, detail, editing, tab, activeTags.length, query, filter, t, finishEditing, exitDetail]);
 
   useEffect(() => {
     handleBackRef.current = handleBack;
@@ -458,7 +463,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
         id: null,
         type,
         title: t('untitled'),
-        tags: activeTag ? [activeTag] : [],
+        tags: [...activeTags],
         payload,
         search_text: type === 'note' ? '' : t('untitled'),
       });
@@ -473,7 +478,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     } catch (e) {
       notify(String(e), true);
     }
-  }, [t, refresh, notify, activeTag]);
+  }, [t, refresh, notify, activeTags]);
 
   useEffect(() => {
     if (!detail?.id) return;
@@ -629,14 +634,14 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       await flushSave();
       await api.renameTag(oldTag, trimmed);
       setEditingTag(null);
-      if (activeTag === oldTag) setActiveTag(trimmed);
+      setActiveTags((prev) => Array.from(new Set(prev.map((tag) => (tag === oldTag ? trimmed : tag)))));
       await syncOpenDetail();
       await refresh();
       notify(t('tagRenamed'));
     } catch (e) {
       notify(String(e), true);
     }
-  }, [flushSave, activeTag, syncOpenDetail, refresh, notify, t]);
+  }, [flushSave, syncOpenDetail, refresh, notify, t]);
 
   const handleDeleteTag = useCallback((tag: string) => {
     setConfirm({
@@ -648,7 +653,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
           await flushSave();
           await api.deleteTag(tag);
           if (editingTag?.name === tag) setEditingTag(null);
-          if (activeTag === tag) setActiveTag(null);
+          setActiveTags((prev) => prev.filter((item) => item !== tag));
           await syncOpenDetail();
           await refresh();
           notify(t('tagDeleted'));
@@ -657,7 +662,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
         }
       },
     });
-  }, [flushSave, editingTag, activeTag, syncOpenDetail, refresh, notify, t]);
+  }, [flushSave, editingTag, syncOpenDetail, refresh, notify, t]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -725,7 +730,29 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     }
   }, [notify, t]);
 
-  const allTags = useMemo(() => tagStats.map((item) => item.name), [tagStats]);
+  const toggleFilterTag = useCallback((tag: string) => {
+    setActiveTags((prev) => (prev.includes(tag) ? prev.filter((item) => item !== tag) : [...prev, tag]));
+  }, []);
+
+  const sortedTagStats = useMemo(
+    () => [...tagStats].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+    [tagStats],
+  );
+
+  const orderedBarTags = useMemo(() => {
+    const selectedSet = new Set(activeTags);
+    const unselected = sortedTagStats
+      .map((item) => item.name)
+      .filter((name) => !selectedSet.has(name));
+    return [...activeTags, ...unselected];
+  }, [activeTags, sortedTagStats]);
+
+  const filteredTagStats = useMemo(() => {
+    const keyword = tagSearch.trim().toLowerCase();
+    return keyword
+      ? sortedTagStats.filter((item) => item.name.toLowerCase().includes(keyword))
+      : sortedTagStats;
+  }, [sortedTagStats, tagSearch]);
 
   const cancelTagLongPress = () => {
     if (tagLongPressTimerRef.current) {
@@ -745,8 +772,10 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
   };
 
   const visible = useMemo(
-    () => (activeTag ? records.filter((r) => r.tags.includes(activeTag)) : records),
-    [records, activeTag],
+    () => (activeTags.length > 0
+      ? records.filter((r) => activeTags.every((tag) => r.tags.includes(tag)))
+      : records),
+    [records, activeTags],
   );
 
   const pinnedRecords = useMemo(() => visible.filter((r) => r.pinned), [visible]);
@@ -930,10 +959,10 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                 <button
                   type="button"
                   key={tag}
-                  className={`mobile-mini-tag ${activeTag === tag ? 'active' : ''}`}
+                  className={`mobile-mini-tag ${activeTags.includes(tag) ? 'active' : ''}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setActiveTag(activeTag === tag ? null : tag);
+                    toggleFilterTag(tag);
                   }}
                 >
                   #{tag}
@@ -957,7 +986,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     if (editing) {
       return (
         <div className="mobile-detail-edit">
-          <RecordEditor record={detail} t={t} onPatch={updateDetail} onPayload={updatePayload} />
+          <RecordEditor record={detail} t={t} onPatch={updateDetail} onPayload={updatePayload} mobile />
         </div>
       );
     }
@@ -986,9 +1015,9 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                   <button
                     type="button"
                     key={tag}
-                    className={`mobile-mini-tag ${activeTag === tag ? 'active' : ''}`}
+                    className={`mobile-mini-tag ${activeTags.includes(tag) ? 'active' : ''}`}
                     onClick={() => {
-                      setActiveTag(tag);
+                      setActiveTags((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
                       exitDetail();
                     }}
                   >
@@ -1298,36 +1327,49 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
             ))}
           </div>
 
-          {allTags.length > 0 && (
+          {tagStats.length > 0 && (
             <div className="mobile-tag-bar">
               <div className="mobile-tag-row">
-                {allTags.map((tag) => (
-                  <button
-                    type="button"
-                    key={tag}
-                    className={activeTag === tag ? 'active' : ''}
-                    onTouchStart={() => startTagLongPress(tag)}
-                    onTouchMove={cancelTagLongPress}
-                    onTouchEnd={cancelTagLongPress}
-                    onTouchCancel={cancelTagLongPress}
-                    onClick={() => {
-                      if (tagLongPressTriggeredRef.current) {
-                        tagLongPressTriggeredRef.current = false;
-                        return;
-                      }
-                      setActiveTag(activeTag === tag ? null : tag);
-                    }}
-                  >
-                    #{tag}
-                  </button>
-                ))}
+                {orderedBarTags.map((tag) => {
+                  const selected = activeTags.includes(tag);
+                  return (
+                    <button
+                      type="button"
+                      key={tag}
+                      className={selected ? 'active' : ''}
+                      onTouchStart={() => startTagLongPress(tag)}
+                      onTouchMove={cancelTagLongPress}
+                      onTouchEnd={cancelTagLongPress}
+                      onTouchCancel={cancelTagLongPress}
+                      onClick={() => {
+                        if (tagLongPressTriggeredRef.current) {
+                          tagLongPressTriggeredRef.current = false;
+                          return;
+                        }
+                        toggleFilterTag(tag);
+                      }}
+                    >
+                      <span>#{tag}</span>
+                      {selected && <X size={11} />}
+                    </button>
+                  );
+                })}
               </div>
               <div className="mobile-tag-fixed">
-                {activeTag && (
-                  <button type="button" className="mobile-tag-clear" onClick={() => setActiveTag(null)}>
-                    <X size={12} />{t('clearFilter')}
+                {activeTags.length > 0 && (
+                  <button type="button" className="mobile-tag-clear" onClick={() => setActiveTags([])}>
+                    <X size={12} />{activeTags.length}
                   </button>
                 )}
+                <button
+                  type="button"
+                  className={`mobile-tag-manage ${activeTags.length > 0 ? 'active' : ''}`}
+                  aria-label={t('filterByTag')}
+                  title={t('filterByTag')}
+                  onClick={() => { setTagSearch(''); setModal({ kind: 'tagFilter' }); }}
+                >
+                  <SlidersHorizontal size={14} />
+                </button>
                 <button
                   type="button"
                   className="mobile-tag-manage"
@@ -1353,12 +1395,12 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                 <div className="empty-icon-wrap">
                   <TypeIcon kind={filter === 'account' ? 'account' : filter === 'note' ? 'note' : 'brand'} size={34} />
                 </div>
-                <p>{query || activeTag || filter !== 'all' ? t('noResult') : t('emptyHomeHint')}</p>
-                {(query || activeTag || filter !== 'all') && (
+                <p>{query || activeTags.length > 0 || filter !== 'all' ? t('noResult') : t('emptyHomeHint')}</p>
+                {(query || activeTags.length > 0 || filter !== 'all') && (
                   <button
                     type="button"
                     className="empty-reset-btn"
-                    onClick={() => { setQuery(''); setActiveTag(null); setFilter('all'); }}
+                    onClick={() => { setQuery(''); setActiveTags([]); setFilter('all'); }}
                   >
                     {t('clearFilter')}
                   </button>
@@ -1808,6 +1850,73 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
               ))}
             </div>
           )}
+        </BottomSheet>
+      )}
+
+      {modal?.kind === 'tagFilter' && (
+        <BottomSheet
+          title={`${t('filterByTag')}${activeTags.length > 0 ? ` (${activeTags.length})` : ''}`}
+          onClose={() => setModal(null)}
+          headerAction={(
+            <button
+              type="button"
+              className="sheet-head-link"
+              onClick={() => { setEditingTag(null); setModal({ kind: 'tags' }); }}
+            >
+              <Tag size={13} />{t('manageTags')}
+            </button>
+          )}
+        >
+          <div className="mobile-tag-sheet-search">
+            <Search size={15} />
+            <input
+              value={tagSearch}
+              onChange={(e) => setTagSearch(e.target.value)}
+              placeholder={t('searchTagFilter')}
+            />
+            {tagSearch && (
+              <button type="button" className="search-clear" onClick={() => setTagSearch('')}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <div className="mobile-tag-sheet-meta">
+            <span>{t('allSelectedMatch')}</span>
+            <strong>{t('matchedCount').replace('{count}', String(visible.length))}</strong>
+          </div>
+          <div className="mobile-tag-wall">
+            {filteredTagStats.length > 0 ? (
+              filteredTagStats.map((item) => {
+                const selected = activeTags.includes(item.name);
+                return (
+                  <button
+                    type="button"
+                    key={item.name}
+                    className={`mobile-tag-wall-chip ${selected ? 'selected' : ''}`}
+                    onClick={() => toggleFilterTag(item.name)}
+                  >
+                    {selected && <Check size={13} />}
+                    <span>#{item.name}</span>
+                    <small>{item.count}</small>
+                  </button>
+                );
+              })
+            ) : (
+              <p className="sheet-desc">{t('noResult')}</p>
+            )}
+          </div>
+          <div className="mobile-sheet-actions">
+            <button
+              type="button"
+              disabled={activeTags.length === 0}
+              onClick={() => setActiveTags([])}
+            >
+              {t('clearFilter')}
+            </button>
+            <button type="button" className="primary" onClick={() => setModal(null)}>
+              {t('done')} ({visible.length})
+            </button>
+          </div>
         </BottomSheet>
       )}
 

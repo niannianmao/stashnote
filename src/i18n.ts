@@ -167,6 +167,13 @@ const dict = {
     tagEmptyError: '标签名不能为空',
     noTags: '暂无标签',
     save: '保存',
+    searchTags: '搜索或新建标签…',
+    searchTagFilter: '搜索标签…',
+    createTag: '创建标签',
+    matchedCount: '命中 {count} 条',
+    selectedTagsCount: '已选 {count} 个',
+    allSelectedMatch: '需同时包含所选标签',
+    addOrSelectTags: '添加或选择标签',
   },
   en: {
     appName: 'StashNote',
@@ -334,6 +341,13 @@ const dict = {
     tagEmptyError: 'Tag name cannot be empty',
     noTags: 'No tags yet',
     save: 'Save',
+    searchTags: 'Search or create tag…',
+    searchTagFilter: 'Search tags…',
+    createTag: 'Create tag',
+    matchedCount: '{count} matched',
+    selectedTagsCount: '{count} selected',
+    allSelectedMatch: 'Match all selected tags',
+    addOrSelectTags: 'Add or select tags',
   },
 } as const;
 

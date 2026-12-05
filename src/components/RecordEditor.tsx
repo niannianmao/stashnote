@@ -10,9 +10,10 @@ interface Props {
   t: (key: TranslationKey) => string;
   onPatch: (patch: Partial<StashRecord>) => void;
   onPayload: (patch: Record<string, unknown>) => void;
+  mobile?: boolean;
 }
 
-export function RecordEditor({ record, t, onPatch, onPayload }: Props) {
+export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: Props) {
   const noteText = useCallback(() => {
     const text = str(record.payload, 'text');
     return text || str(record.payload, 'html');
@@ -35,7 +36,7 @@ export function RecordEditor({ record, t, onPatch, onPayload }: Props) {
           onChange={(e) => onPatch({ title: e.target.value })}
           placeholder={t('title')}
         />
-        <TagPicker tags={record.tags} onChange={(tags) => onPatch({ tags })} t={t} />
+        <TagPicker tags={record.tags} onChange={(tags) => onPatch({ tags })} t={t} mobile={mobile} />
       </div>
 
       {record.type === 'note' ? (
