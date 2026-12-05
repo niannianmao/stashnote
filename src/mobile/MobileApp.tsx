@@ -528,10 +528,10 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       const record = await api.saveRecord({
         id: null,
         type,
-        title: t('untitled'),
+        title: '',
         tags: [...activeTags],
         payload,
-        search_text: type === 'note' ? '' : t('untitled'),
+        search_text: '',
       });
       skipSaveRef.current = true;
       isDirtyRef.current = false;

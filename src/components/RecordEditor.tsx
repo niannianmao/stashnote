@@ -51,7 +51,7 @@ export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: 
 
   return (
     <div className="record-editor">
-      <div className="editor-head">
+      <div className="editor-head form-card">
         <input
           className="editor-title"
           value={record.title}
@@ -79,24 +79,37 @@ export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: 
         </div>
       ) : (
         <div className="account-form">
-          <div className="form-section">
+          <div className="form-section form-card">
             <div className="form-section-title">{t('siteInfo')}</div>
             <div className="form-grid">
               <label>
                 <span>{t('site')}</span>
-                <input value={str(record.payload, 'site')}
-                  onChange={(e) => onPayload({ site: e.target.value })} />
+                <input
+                  value={str(record.payload, 'site')}
+                  onChange={(e) => onPayload({ site: e.target.value })}
+                  placeholder={t('site')}
+                />
               </label>
               <label>
                 <span>{t('url')}</span>
-                <input value={str(record.payload, 'url')}
-                  onChange={(e) => onPayload({ url: e.target.value })} />
+                <input
+                  value={str(record.payload, 'url')}
+                  onChange={(e) => onPayload({ url: e.target.value })}
+                  placeholder="https://"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
               </label>
             </div>
           </div>
 
-          <div className="form-section">
-            <div className="form-section-title">{t('credentials')}</div>
+          <div className="form-section form-card">
+            <div className="form-section-title">
+              <span>{t('credentials')}</span>
+              <small className="form-section-count">{credentials.length}</small>
+            </div>
             <div className="credential-editor-list">
               {credentials.map((cred, index) => {
                 const canDelete = credentials.length > 1
@@ -115,23 +128,48 @@ export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: 
                     <div className="form-grid">
                       <label className="full">
                         <span>{t('credentialLabel')}</span>
-                        <input value={cred.label} placeholder={t('credentialLabel')}
-                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, label: e.target.value } : c))} />
+                        <input
+                          value={cred.label}
+                          placeholder={t('credentialLabel')}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, label: e.target.value } : c))}
+                        />
                       </label>
                       <label>
                         <span>{t('username')}</span>
-                        <input value={cred.username}
-                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, username: e.target.value } : c))} />
+                        <input
+                          value={cred.username}
+                          placeholder={t('username')}
+                          autoComplete="off"
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, username: e.target.value } : c))}
+                        />
                       </label>
                       <label>
                         <span>{t('password')}</span>
-                        <input type="text" value={cred.password}
-                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, password: e.target.value } : c))} />
+                        <input
+                          type="text"
+                          value={cred.password}
+                          placeholder={t('password')}
+                          autoComplete="off"
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, password: e.target.value } : c))}
+                        />
                       </label>
                       <label className="full">
                         <span>{t('totp')}</span>
-                        <input value={cred.totp}
-                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, totp: e.target.value } : c))} />
+                        <input
+                          value={cred.totp}
+                          placeholder={t('totp')}
+                          autoComplete="off"
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, totp: e.target.value } : c))}
+                        />
                       </label>
                     </div>
                   </div>
@@ -143,14 +181,24 @@ export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: 
             </div>
           </div>
 
-          <div className="form-section">
+          <div className="form-section form-card">
             <div className="form-section-title">{t('remark')}</div>
-            <textarea rows={3} value={str(record.payload, 'remark')}
-              onChange={(e) => onPayload({ remark: e.target.value })} placeholder={t('remark')} />
+            <textarea
+              className="remark-textarea"
+              rows={2}
+              value={str(record.payload, 'remark')}
+              onChange={(e) => onPayload({ remark: e.target.value })}
+              placeholder={t('remark')}
+            />
           </div>
 
-          <div className="form-section">
-            <div className="form-section-title">{t('customFields')}</div>
+          <div className="form-section form-card">
+            <div className="form-section-title">
+              <span>{t('customFields')}</span>
+              {arr(record.payload, 'customFields').length > 0 && (
+                <small className="form-section-count">{arr(record.payload, 'customFields').length}</small>
+              )}
+            </div>
             <div className="custom-fields">
               {arr(record.payload, 'customFields').map((field, index) => (
                 <div className="field-row" key={index}>

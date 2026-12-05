@@ -871,33 +871,45 @@ button.mini-tag.active {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 18px 22px;
+  padding: 16px 22px 24px;
+  gap: 12px;
   overflow-y: auto;
+  background: var(--page-bg);
+}
+.desktop-app .form-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 18px;
+  width: 100%;
+  max-width: 780px;
 }
 .desktop-app .editor-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: 10px;
+  margin-bottom: 0;
 }
 .desktop-app .editor-title {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 600;
   border: none;
-  border-bottom: 1px solid transparent;
+  border-bottom: 1px solid var(--border);
   border-radius: 0;
   background: transparent;
-  padding: 4px 0;
+  padding: 2px 0 8px;
   width: 100%;
 }
-.desktop-app .editor-title:focus { border-bottom-color: var(--border); }
+.desktop-app .editor-title:focus { border-bottom-color: var(--accent); }
 .desktop-app .plain-editor-wrap {
   flex: 1;
   min-height: 0;
+  width: 100%;
+  max-width: 780px;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface);
   overflow: hidden;
 }
@@ -1061,27 +1073,55 @@ button.mini-tag.active {
 .desktop-app .account-form {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px 22px;
+  gap: 12px;
   width: 100%;
-  max-width: 760px;
+  max-width: 780px;
 }
-.desktop-app .account-form > .form-section + .form-section {
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
+.desktop-app .form-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 12px;
 }
-.desktop-app .form-section-title { font-size: 12px; font-weight: 500; color: var(--text-muted); margin-bottom: 10px; }
+.desktop-app .form-section-count {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-faint);
+}
 .desktop-app .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .desktop-app .form-grid label.full { grid-column: 1 / -1; }
 .desktop-app .form-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .desktop-app .form-grid input { width: 100%; font-size: 13px; }
-.desktop-app .account-form > .form-section > textarea { width: 100%; font-size: 13px; line-height: 1.6; resize: vertical; }
-.desktop-app .field-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
-.desktop-app .field-row input { font-size: 12px; }
-.desktop-app .custom-fields button.add-field { font-size: 12px; padding: 6px 10px; }
+.desktop-app .remark-textarea {
+  width: 100%;
+  min-height: 68px;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.desktop-app .custom-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.desktop-app .field-row {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+.desktop-app .field-row input { font-size: 12.5px; background: var(--surface); }
+.desktop-app .custom-fields button.add-field { align-self: flex-start; font-size: 12px; padding: 6px 12px; }
 
 /* Settings */
 .settings-scroll {
