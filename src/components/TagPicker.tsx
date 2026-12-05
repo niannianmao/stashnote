@@ -16,8 +16,9 @@ export function TagPicker({ tags, onChange, t }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!open) return;
     api.listTags().then(setAvailable).catch(() => setAvailable([]));
-  }, [tags.length]);
+  }, [open, tags.length]);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -27,10 +28,12 @@ export function TagPicker({ tags, onChange, t }: Props) {
     return () => document.removeEventListener('pointerdown', onDown);
   }, []);
 
-  const options = useMemo(
-    () => available.filter((tag) => !tags.includes(tag)),
-    [available, tags],
-  );
+  const options = useMemo(() => {
+    const keyword = custom.trim().toLowerCase();
+    return available.filter(
+      (tag) => !tags.includes(tag) && (!keyword || tag.toLowerCase().includes(keyword)),
+    );
+  }, [available, tags, custom]);
 
   const add = (tag: string) => {
     const value = tag.trim();

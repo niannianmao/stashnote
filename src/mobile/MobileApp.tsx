@@ -6,7 +6,7 @@ import {
   ArrowLeft, AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp,
   Copy, Download, ExternalLink, Eye, EyeOff, Home, Info, Moon,
   MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
-  Settings as SettingsIcon, Sun, Trash2, Upload, X, Cloud, RefreshCw,
+  Settings as SettingsIcon, Sun, Tag, Trash2, Upload, X, Cloud, RefreshCw,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
@@ -16,7 +16,7 @@ import {
   makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
 import type {
-  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, Theme,
+  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
 } from '../types';
 import './mobile.css';
 
@@ -25,6 +25,7 @@ type Modal =
   | { kind: 'new' }
   | { kind: 'import'; data: string }
   | { kind: 'recycle' }
+  | { kind: 'tags' }
   | { kind: 'actions'; record: StashRecord }
   | null;
 type ConfirmState = { title: string; message: string; danger?: boolean; action: () => Promise<void> } | null;
@@ -57,10 +58,12 @@ function buildRecordInput(rec: StashRecord): RecordInput {
 interface BottomSheetProps {
   title: string;
   onClose: () => void;
+  headerAction?: ReactNode;
+  top?: boolean;
   children: ReactNode;
 }
 
-function BottomSheet({ title, onClose, children }: BottomSheetProps) {
+function BottomSheet({ title, onClose, headerAction, top = false, children }: BottomSheetProps) {
   const [dragY, setDragY] = useState(0);
   const startYRef = useRef<number | null>(null);
 
@@ -84,7 +87,7 @@ function BottomSheet({ title, onClose, children }: BottomSheetProps) {
   };
 
   return (
-    <div className="mobile-sheet-backdrop" onClick={onClose}>
+    <div className={`mobile-sheet-backdrop ${top ? 'is-top' : ''}`} onClick={onClose}>
       <div
         className="mobile-sheet"
         style={dragY > 0 ? { transform: `translateY(${dragY}px)`, transition: 'none' } : undefined}
@@ -99,9 +102,12 @@ function BottomSheet({ title, onClose, children }: BottomSheetProps) {
           <div className="sheet-handle" />
           <div className="mobile-sheet-head">
             <h3>{title}</h3>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-              <X size={18} />
-            </button>
+            <div className="mobile-sheet-head-actions">
+              {headerAction}
+              <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
           </div>
         </div>
         {children}
@@ -115,13 +121,16 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
   const [tab, setTab] = useState<Tab>('home');
   const [records, setRecords] = useState<StashRecord[]>([]);
   const [deleted, setDeleted] = useState<StashRecord[]>([]);
+  const [tagStats, setTagStats] = useState<TagStat[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [deviceId, setDeviceId] = useState('');
   const [detail, setDetail] = useState<StashRecord | null>(null);
   const [editing, setEditing] = useState(false);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [filter, setFilter] = useState<'all' | RecordType>('all');
   const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [editingTag, setEditingTag] = useState<{ name: string; value: string } | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [modal, setModal] = useState<Modal>(null);
@@ -139,6 +148,8 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const tagLongPressTimerRef = useRef<number | null>(null);
+  const tagLongPressTriggeredRef = useRef(false);
 
   useEffect(() => {
     detailRef.current = detail;
@@ -150,20 +161,27 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
   const refresh = useCallback(async () => {
     try {
-      const [list, stat, deletedList] = await Promise.all([
-        api.listRecords(filter === 'all' ? null : filter, query || null),
+      const [list, stat, deletedList, tagsList] = await Promise.all([
+        api.listRecords(filter === 'all' ? null : filter, debouncedQuery || null),
         api.getStats(),
         api.listDeletedRecords(),
+        api.listTagStats(),
       ]);
       setRecords(list);
       setStats(stat);
       setDeleted(deletedList);
+      setTagStats(tagsList);
     } catch (e) {
       notify(String(e), true);
     }
-  }, [filter, query, notify]);
+  }, [filter, debouncedQuery, notify]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -361,7 +379,15 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
 
   const handleBack = useCallback(() => {
     if (confirm) { setConfirm(null); return; }
-    if (modal) { setModal(null); return; }
+    if (modal) {
+      if (modal.kind === 'tags' && editingTag) {
+        setEditingTag(null);
+        return;
+      }
+      setModal(null);
+      setEditingTag(null);
+      return;
+    }
     if (detail) {
       if (editing && !createdInSessionRef.current) {
         void finishEditing();
@@ -380,7 +406,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       danger: true,
       action: async () => { await exit(0); },
     });
-  }, [confirm, modal, detail, editing, tab, activeTag, query, filter, t, finishEditing, exitDetail]);
+  }, [confirm, modal, editingTag, detail, editing, tab, activeTag, query, filter, t, finishEditing, exitDetail]);
 
   useEffect(() => {
     handleBackRef.current = handleBack;
@@ -423,7 +449,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
         id: null,
         type,
         title: t('untitled'),
-        tags: [],
+        tags: activeTag ? [activeTag] : [],
         payload,
         search_text: type === 'note' ? '' : t('untitled'),
       });
@@ -438,7 +464,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     } catch (e) {
       notify(String(e), true);
     }
-  }, [t, refresh, notify]);
+  }, [t, refresh, notify, activeTag]);
 
   useEffect(() => {
     if (!detail?.id) return;
@@ -544,6 +570,79 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     });
   }, [refresh, t, notify]);
 
+  const emptyRecycleBin = useCallback(() => {
+    if (deleted.length === 0) return;
+    setConfirm({
+      title: t('emptyRecycleBin'),
+      message: t('confirmEmptyRecycleBin'),
+      danger: true,
+      action: async () => {
+        try {
+          await api.emptyRecycleBin();
+          await refresh();
+          notify(t('recycleBinEmptied'));
+        } catch (e) {
+          notify(String(e), true);
+        }
+      },
+    });
+  }, [deleted.length, refresh, t, notify]);
+
+  const syncOpenDetail = useCallback(async () => {
+    const current = detailRef.current;
+    if (!current?.id) return;
+    const latest = await api.getRecord(current.id);
+    if (latest) {
+      skipSaveRef.current = true;
+      isDirtyRef.current = false;
+      setDetail(latest);
+    }
+  }, []);
+
+  const handleRenameTag = useCallback(async (oldTag: string, nextValue: string) => {
+    const trimmed = nextValue.trim();
+    if (!trimmed) {
+      notify(t('tagEmptyError'), true);
+      return;
+    }
+    if (trimmed === oldTag) {
+      setEditingTag(null);
+      return;
+    }
+    try {
+      await flushSave();
+      await api.renameTag(oldTag, trimmed);
+      setEditingTag(null);
+      if (activeTag === oldTag) setActiveTag(trimmed);
+      await syncOpenDetail();
+      await refresh();
+      notify(t('tagRenamed'));
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }, [flushSave, activeTag, syncOpenDetail, refresh, notify, t]);
+
+  const handleDeleteTag = useCallback((tag: string) => {
+    setConfirm({
+      title: t('delete'),
+      message: t('confirmDeleteTag').replace('{tag}', tag),
+      danger: true,
+      action: async () => {
+        try {
+          await flushSave();
+          await api.deleteTag(tag);
+          if (editingTag?.name === tag) setEditingTag(null);
+          if (activeTag === tag) setActiveTag(null);
+          await syncOpenDetail();
+          await refresh();
+          notify(t('tagDeleted'));
+        } catch (e) {
+          notify(String(e), true);
+        }
+      },
+    });
+  }, [flushSave, editingTag, activeTag, syncOpenDetail, refresh, notify, t]);
+
   const handleExport = useCallback(async () => {
     try {
       const path = await save({
@@ -605,11 +704,24 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     }
   }, [notify, t]);
 
-  const allTags = useMemo(() => {
-    const set = new Set<string>();
-    records.forEach((r) => r.tags.forEach((tag) => set.add(tag)));
-    return [...set].sort();
-  }, [records]);
+  const allTags = useMemo(() => tagStats.map((item) => item.name), [tagStats]);
+
+  const cancelTagLongPress = () => {
+    if (tagLongPressTimerRef.current) {
+      window.clearTimeout(tagLongPressTimerRef.current);
+      tagLongPressTimerRef.current = null;
+    }
+  };
+
+  const startTagLongPress = (tag: string) => {
+    tagLongPressTriggeredRef.current = false;
+    cancelTagLongPress();
+    tagLongPressTimerRef.current = window.setTimeout(() => {
+      tagLongPressTriggeredRef.current = true;
+      setEditingTag({ name: tag, value: tag });
+      setModal({ kind: 'tags' });
+    }, 450);
+  };
 
   const visible = useMemo(
     () => (activeTag ? records.filter((r) => r.tags.includes(activeTag)) : records),
@@ -794,7 +906,17 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
           <div className="mobile-record-foot">
             <div className="mobile-record-tags">
               {record.tags.slice(0, 3).map((tag) => (
-                <span key={tag} className="mobile-mini-tag">#{tag}</span>
+                <button
+                  type="button"
+                  key={tag}
+                  className={`mobile-mini-tag ${activeTag === tag ? 'active' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveTag(activeTag === tag ? null : tag);
+                  }}
+                >
+                  #{tag}
+                </button>
               ))}
               {record.tags.length > 3 && (
                 <span className="mobile-mini-tag">+{record.tags.length - 3}</span>
@@ -839,7 +961,19 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
             </div>
             {detail.tags.length > 0 && (
               <div className="detail-tags">
-                {detail.tags.map((tag) => <span key={tag} className="mobile-mini-tag">#{tag}</span>)}
+                {detail.tags.map((tag) => (
+                  <button
+                    type="button"
+                    key={tag}
+                    className={`mobile-mini-tag ${activeTag === tag ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveTag(tag);
+                      exitDetail();
+                    }}
+                  >
+                    #{tag}
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -1144,22 +1278,45 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
           </div>
 
           {allTags.length > 0 && (
-            <div className="mobile-tag-row">
-              {allTags.map((tag) => (
+            <div className="mobile-tag-bar">
+              <div className="mobile-tag-row">
+                {allTags.map((tag) => (
+                  <button
+                    type="button"
+                    key={tag}
+                    className={activeTag === tag ? 'active' : ''}
+                    onTouchStart={() => startTagLongPress(tag)}
+                    onTouchMove={cancelTagLongPress}
+                    onTouchEnd={cancelTagLongPress}
+                    onTouchCancel={cancelTagLongPress}
+                    onClick={() => {
+                      if (tagLongPressTriggeredRef.current) {
+                        tagLongPressTriggeredRef.current = false;
+                        return;
+                      }
+                      setActiveTag(activeTag === tag ? null : tag);
+                    }}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+              <div className="mobile-tag-fixed">
+                {activeTag && (
+                  <button type="button" className="mobile-tag-clear" onClick={() => setActiveTag(null)}>
+                    <X size={12} />{t('clearFilter')}
+                  </button>
+                )}
                 <button
                   type="button"
-                  key={tag}
-                  className={activeTag === tag ? 'active' : ''}
-                  onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                  className="mobile-tag-manage"
+                  aria-label={t('manageTags')}
+                  title={t('manageTags')}
+                  onClick={() => { setEditingTag(null); setModal({ kind: 'tags' }); }}
                 >
-                  #{tag}
+                  <Tag size={14} />
                 </button>
-              ))}
-              {activeTag && (
-                <button type="button" className="ghost" onClick={() => setActiveTag(null)}>
-                  <X size={12} />{t('clearFilter')}
-                </button>
-              )}
+              </div>
             </div>
           )}
         </div>
@@ -1255,6 +1412,14 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                   <strong>{t('importData')}</strong>
                   <small>{t('importHintShort')}</small>
                 </div>
+                <ChevronRight size={16} className="row-trail" />
+              </button>
+              <button type="button" className="mobile-setting-row" onClick={() => { setEditingTag(null); setModal({ kind: 'tags' }); }}>
+                <div className="setting-row-icon accent"><Tag size={18} /></div>
+                <div className="setting-row-text">
+                  <strong>{t('manageTags')}</strong>
+                </div>
+                <span className="setting-badge">{tagStats.length}</span>
                 <ChevronRight size={16} className="row-trail" />
               </button>
               <button type="button" className="mobile-setting-row" onClick={() => setModal({ kind: 'recycle' })}>
@@ -1584,7 +1749,15 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       )}
 
       {modal?.kind === 'recycle' && (
-        <BottomSheet title={t('recycleBin')} onClose={() => setModal(null)}>
+        <BottomSheet
+          title={`${t('recycleBin')}${deleted.length > 0 ? ` (${deleted.length})` : ''}`}
+          onClose={() => setModal(null)}
+          headerAction={deleted.length > 0 ? (
+            <button type="button" className="sheet-head-danger" onClick={emptyRecycleBin}>
+              <Trash2 size={13} />{t('emptyRecycleBin')}
+            </button>
+          ) : undefined}
+        >
           {deleted.length === 0 ? (
             <p className="sheet-desc">{t('noDeleted')}</p>
           ) : (
@@ -1608,6 +1781,71 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </BottomSheet>
+      )}
+
+      {modal?.kind === 'tags' && (
+        <BottomSheet
+          title={`${t('manageTags')}${tagStats.length > 0 ? ` (${tagStats.length})` : ''}`}
+          onClose={() => { setModal(null); setEditingTag(null); }}
+        >
+          {tagStats.length === 0 ? (
+            <p className="sheet-desc">{t('noTags')}</p>
+          ) : (
+            <div className="mobile-tag-manage-list">
+              {tagStats.map((item) => {
+                const isEditing = editingTag?.name === item.name;
+                return (
+                  <div className="mobile-tag-manage-item" key={item.name}>
+                    {isEditing ? (
+                      <form
+                        className="mobile-tag-edit-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleRenameTag(item.name, editingTag.value);
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          value={editingTag.value}
+                          onChange={(e) => setEditingTag({ name: item.name, value: e.target.value })}
+                          placeholder={t('tagNamePlaceholder')}
+                        />
+                        <button type="submit" className="primary">
+                          <Check size={14} />
+                        </button>
+                        <button type="button" onClick={() => setEditingTag(null)}>
+                          <X size={14} />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="mobile-tag-manage-info">
+                          <span className="mobile-mini-tag">#{item.name}</span>
+                          <small>{item.count} {t('records')}</small>
+                        </div>
+                        <div className="mobile-deleted-actions">
+                          <button
+                            type="button"
+                            onClick={() => setEditingTag({ name: item.name, value: item.name })}
+                          >
+                            <Pencil size={14} />{t('renameTag')}
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => handleDeleteTag(item.name)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </BottomSheet>
@@ -1652,7 +1890,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       )}
 
       {confirm && (
-        <BottomSheet title={confirm.title} onClose={() => setConfirm(null)}>
+        <BottomSheet title={confirm.title} top onClose={() => setConfirm(null)}>
           <p className="sheet-desc">{confirm.message}</p>
           <div className="mobile-sheet-actions">
             <button type="button" onClick={() => setConfirm(null)}>{t('cancel')}</button>

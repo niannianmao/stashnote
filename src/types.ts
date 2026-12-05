@@ -41,6 +41,11 @@ export interface Stats {
   db_path: string;
 }
 
+export interface TagStat {
+  name: string;
+  count: number;
+}
+
 export interface ImportResult {
   imported: number;
   skipped: number;

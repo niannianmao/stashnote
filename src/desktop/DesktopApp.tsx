@@ -4,7 +4,7 @@ import { readFile, writeFile } from '@tauri-apps/plugin-fs';
 import {
   Home, Settings as SettingsIcon, Pin, PinOff, Trash2,
   RotateCcw, Download, Upload, Languages, Sun, Moon, Search, Plus, X,
-  AlertTriangle, Check, Info, Copy, ExternalLink, Pencil, Cloud, RefreshCw, FolderOpen,
+  AlertTriangle, Check, Info, Copy, ExternalLink, Pencil, Cloud, RefreshCw, FolderOpen, Tag,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
@@ -15,7 +15,7 @@ import {
   makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
 import type {
-  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, Theme,
+  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
 } from '../types';
 import './desktop.css';
 
@@ -24,6 +24,7 @@ type Filter = 'all' | RecordType;
 type Modal =
   | { kind: 'import'; data: string }
   | { kind: 'recycle' }
+  | { kind: 'tags' }
   | { kind: 'new' }
   | null;
 
@@ -65,9 +66,12 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const [page, setPage] = useState<Page>('home');
   const [records, setRecords] = useState<StashRecord[]>([]);
   const [deleted, setDeleted] = useState<StashRecord[]>([]);
+  const [tagStats, setTagStats] = useState<TagStat[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [editingTag, setEditingTag] = useState<{ name: string; value: string } | null>(null);
   const [detail, setDetail] = useState<StashRecord | null>(null);
   const [accountEditing, setAccountEditing] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -110,20 +114,27 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     toastTimer.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 150);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
   const refresh = useCallback(async () => {
     try {
-      const [list, stat, deletedList] = await Promise.all([
-        api.listRecords(filter === 'all' ? null : filter, query || null),
+      const [list, stat, deletedList, tagsList] = await Promise.all([
+        api.listRecords(filter === 'all' ? null : filter, debouncedQuery || null),
         api.getStats(),
         api.listDeletedRecords(),
+        api.listTagStats(),
       ]);
       setRecords(list);
       setStats(stat);
       setDeleted(deletedList);
+      setTagStats(tagsList);
     } catch (e) {
       notify(String(e), true);
     }
-  }, [filter, query, notify]);
+  }, [filter, debouncedQuery, notify]);
 
   useEffect(() => {
     void refresh();
@@ -179,7 +190,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         id: null,
         type,
         title: t('untitled'),
-        tags: [],
+        tags: activeTag ? [activeTag] : [],
         payload,
         search_text: type === 'note' ? '' : t('untitled'),
       });
@@ -194,7 +205,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     } catch (e) {
       notify(String(e), true);
     }
-  }, [flushSave, t, refresh, notify]);
+  }, [flushSave, t, refresh, notify, activeTag]);
 
   useEffect(() => {
     if (!detail?.id) return;
@@ -301,6 +312,79 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     });
   }, [refresh, t, notify]);
 
+  const emptyRecycleBin = useCallback(() => {
+    if (deleted.length === 0) return;
+    setConfirm({
+      title: t('emptyRecycleBin'),
+      message: t('confirmEmptyRecycleBin'),
+      danger: true,
+      action: async () => {
+        try {
+          await api.emptyRecycleBin();
+          await refresh();
+          notify(t('recycleBinEmptied'));
+        } catch (e) {
+          notify(String(e), true);
+        }
+      },
+    });
+  }, [deleted.length, refresh, t, notify]);
+
+  const syncOpenDetail = useCallback(async () => {
+    const current = detailRef.current;
+    if (!current?.id) return;
+    const latest = await api.getRecord(current.id);
+    if (latest) {
+      skipSaveRef.current = true;
+      isDirtyRef.current = false;
+      setDetail(latest);
+    }
+  }, []);
+
+  const handleRenameTag = useCallback(async (oldTag: string, nextValue: string) => {
+    const trimmed = nextValue.trim();
+    if (!trimmed) {
+      notify(t('tagEmptyError'), true);
+      return;
+    }
+    if (trimmed === oldTag) {
+      setEditingTag(null);
+      return;
+    }
+    try {
+      await flushSave();
+      await api.renameTag(oldTag, trimmed);
+      setEditingTag(null);
+      if (activeTag === oldTag) setActiveTag(trimmed);
+      await syncOpenDetail();
+      await refresh();
+      notify(t('tagRenamed'));
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }, [flushSave, activeTag, syncOpenDetail, refresh, notify, t]);
+
+  const handleDeleteTag = useCallback((tag: string) => {
+    setConfirm({
+      title: t('delete'),
+      message: t('confirmDeleteTag').replace('{tag}', tag),
+      danger: true,
+      action: async () => {
+        try {
+          await flushSave();
+          await api.deleteTag(tag);
+          if (editingTag?.name === tag) setEditingTag(null);
+          if (activeTag === tag) setActiveTag(null);
+          await syncOpenDetail();
+          await refresh();
+          notify(t('tagDeleted'));
+        } catch (e) {
+          notify(String(e), true);
+        }
+      },
+    });
+  }, [flushSave, editingTag, activeTag, syncOpenDetail, refresh, notify, t]);
+
   const handleExport = useCallback(async () => {
     try {
       const path = await save({
@@ -393,7 +477,15 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         }
       } else if (e.key === 'Escape') {
         if (confirm) { setConfirm(null); return; }
-        if (modal) { setModal(null); return; }
+        if (modal) { setModal(null); setEditingTag(null); return; }
+        if (document.activeElement === searchInputRef.current) {
+          if (query) {
+            setQuery('');
+          } else {
+            searchInputRef.current?.blur();
+          }
+          return;
+        }
         if (accountEditing) {
           void flushSave().then(() => setAccountEditing(false));
         }
@@ -401,13 +493,9 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirm, modal, accountEditing, flushSave]);
+  }, [confirm, modal, query, accountEditing, flushSave]);
 
-  const allTags = useMemo(() => {
-    const set = new Set<string>();
-    records.forEach((r) => r.tags.forEach((tag) => set.add(tag)));
-    return [...set].sort();
-  }, [records]);
+  const allTags = useMemo(() => tagStats.map((item) => item.name), [tagStats]);
 
   const visibleRecords = useMemo(
     () => (activeTag ? records.filter((r) => r.tags.includes(activeTag)) : records),
@@ -480,7 +568,17 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         {record.tags.length > 0 && (
           <div className="record-entry-tags" onClick={() => void openRecord(record.id)}>
             {record.tags.slice(0, 3).map((tag) => (
-              <span key={tag} className="mini-tag">#{tag}</span>
+              <button
+                type="button"
+                key={tag}
+                className={`mini-tag ${activeTag === tag ? 'active' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveTag(activeTag === tag ? null : tag);
+                }}
+              >
+                #{tag}
+              </button>
             ))}
             {record.tags.length > 3 && <span className="mini-tag">+{record.tags.length - 3}</span>}
           </div>
@@ -517,7 +615,16 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
             )}
             {rec.tags.length > 0 && (
               <div className="pc-account-tags">
-                {rec.tags.map((tag) => <span key={tag} className="mini-tag">#{tag}</span>)}
+                {rec.tags.map((tag) => (
+                  <button
+                    type="button"
+                    key={tag}
+                    className={`mini-tag ${activeTag === tag ? 'active' : ''}`}
+                    onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                  >
+                    #{tag}
+                  </button>
+                ))}
               </div>
             )}
           </div>
@@ -643,22 +750,39 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
           </div>
 
           {allTags.length > 0 && (
-            <div className="tag-row">
-              {allTags.map((tag) => (
+            <div className="tag-bar">
+              <div className="tag-row">
+                {allTags.map((tag) => (
+                  <button
+                    type="button"
+                    key={tag}
+                    className={activeTag === tag ? 'active' : ''}
+                    onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setEditingTag({ name: tag, value: tag });
+                      setModal({ kind: 'tags' });
+                    }}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+              <div className="tag-bar-actions">
+                {activeTag && (
+                  <button type="button" className="tag-clear-btn" onClick={() => setActiveTag(null)}>
+                    <X size={11} />{t('clearFilter')}
+                  </button>
+                )}
                 <button
                   type="button"
-                  key={tag}
-                  className={activeTag === tag ? 'active' : ''}
-                  onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                  className="icon-btn tag-manage-btn"
+                  title={t('manageTags')}
+                  onClick={() => { setEditingTag(null); setModal({ kind: 'tags' }); }}
                 >
-                  #{tag}
+                  <Tag size={13} />
                 </button>
-              ))}
-              {activeTag && (
-                <button type="button" className="ghost" onClick={() => setActiveTag(null)}>
-                  <X size={11} />{t('clearFilter')}
-                </button>
-              )}
+              </div>
             </div>
           )}
 
@@ -970,6 +1094,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
             <div className="setting-row">
               <div><div className="setting-title">{t('importData')}</div><div className="setting-desc">{t('merge')} / {t('replace')}</div></div>
               <button type="button" onClick={() => void handleImport()}><Upload size={14} />{t('importData')}</button>
+            </div>
+            <div className="setting-row">
+              <div><div className="setting-title">{t('manageTags')}</div><div className="setting-desc">{tagStats.length} {t('tags')}</div></div>
+              <button type="button" onClick={() => { setEditingTag(null); setModal({ kind: 'tags' }); }}><Tag size={14} />{t('manageTags')}</button>
             </div>
             <div className="setting-row">
               <div><div className="setting-title">{t('recycleBin')}</div><div className="setting-desc">{stats?.deleted ?? 0} {t('records')}</div></div>
@@ -1284,8 +1412,15 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         <div className="modal-backdrop" onClick={() => setModal(null)}>
           <div className="modal wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h3>{t('recycleBin')}</h3>
-              <button type="button" onClick={() => setModal(null)}><X size={17} /></button>
+              <h3>{t('recycleBin')} {deleted.length > 0 ? `(${deleted.length})` : ''}</h3>
+              <div className="modal-head-actions">
+                {deleted.length > 0 && (
+                  <button type="button" className="danger modal-head-danger" onClick={emptyRecycleBin}>
+                    <Trash2 size={13} />{t('emptyRecycleBin')}
+                  </button>
+                )}
+                <button type="button" onClick={() => setModal(null)}><X size={17} /></button>
+              </div>
             </div>
             {deleted.length === 0 ? <p>{t('noDeleted')}</p> : (
               <div className="deleted-list">
@@ -1308,6 +1443,72 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {modal?.kind === 'tags' && (
+        <div className="modal-backdrop" onClick={() => { setModal(null); setEditingTag(null); }}>
+          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>{t('manageTags')} {tagStats.length > 0 ? `(${tagStats.length})` : ''}</h3>
+              <button type="button" onClick={() => { setModal(null); setEditingTag(null); }}><X size={17} /></button>
+            </div>
+            {tagStats.length === 0 ? <p>{t('noTags')}</p> : (
+              <div className="tag-manage-list">
+                {tagStats.map((item) => {
+                  const isEditing = editingTag?.name === item.name;
+                  return (
+                    <div className="tag-manage-item" key={item.name}>
+                      {isEditing ? (
+                        <form
+                          className="tag-manage-edit"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleRenameTag(item.name, editingTag.value);
+                          }}
+                        >
+                          <input
+                            autoFocus
+                            value={editingTag.value}
+                            onChange={(e) => setEditingTag({ name: item.name, value: e.target.value })}
+                            placeholder={t('tagNamePlaceholder')}
+                          />
+                          <button type="submit" className="primary">
+                            <Check size={13} />{t('save')}
+                          </button>
+                          <button type="button" onClick={() => setEditingTag(null)}>
+                            {t('cancel')}
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="tag-manage-info">
+                            <span className="tag-manage-name">#{item.name}</span>
+                            <small>{item.count} {t('records')}</small>
+                          </div>
+                          <div className="tag-manage-actions">
+                            <button
+                              type="button"
+                              onClick={() => setEditingTag({ name: item.name, value: item.name })}
+                            >
+                              <Pencil size={13} />{t('renameTag')}
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => handleDeleteTag(item.name)}
+                            >
+                              <Trash2 size={13} />{t('delete')}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

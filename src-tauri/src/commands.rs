@@ -126,6 +126,12 @@ pub fn delete_record(state: State<'_, AppState>, id: String) -> Result<(), Strin
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+pub struct TagStat {
+    pub name: String,
+    pub count: usize,
+}
+
 #[tauri::command]
 pub fn list_tags(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let db = db_lock(&state)?;
@@ -138,6 +144,53 @@ pub fn list_tags(state: State<'_, AppState>) -> Result<Vec<String>, String> {
         }
     }
     Ok(tags.into_iter().collect())
+}
+
+#[tauri::command]
+pub fn list_tag_stats(state: State<'_, AppState>) -> Result<Vec<TagStat>, String> {
+    let db = db_lock(&state)?;
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for record in db.all_records()? {
+        if record.deleted_at.is_none() {
+            for tag in record.tags {
+                *counts.entry(tag).or_insert(0) += 1;
+            }
+        }
+    }
+    Ok(counts
+        .into_iter()
+        .map(|(name, count)| TagStat { name, count })
+        .collect())
+}
+
+#[tauri::command]
+pub fn rename_tag(
+    state: State<'_, AppState>,
+    old_tag: String,
+    new_tag: String,
+) -> Result<usize, String> {
+    let device_id = state.device_id.clone();
+    let updated = {
+        let db = db_lock(&state)?;
+        db.rename_tag(&old_tag, &new_tag, &device_id)?
+    };
+    if updated > 0 {
+        crate::engine::mark_dirty(&state);
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn delete_tag(state: State<'_, AppState>, tag: String) -> Result<usize, String> {
+    let device_id = state.device_id.clone();
+    let updated = {
+        let db = db_lock(&state)?;
+        db.delete_tag(&tag, &device_id)?
+    };
+    if updated > 0 {
+        crate::engine::mark_dirty(&state);
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -164,6 +217,18 @@ pub fn permanently_delete_record(state: State<'_, AppState>, id: String) -> Resu
     }
     crate::engine::mark_dirty(&state);
     Ok(())
+}
+
+#[tauri::command]
+pub fn empty_recycle_bin(state: State<'_, AppState>) -> Result<usize, String> {
+    let deleted = {
+        let db = db_lock(&state)?;
+        db.empty_recycle_bin()?
+    };
+    if deleted > 0 {
+        crate::engine::mark_dirty(&state);
+    }
+    Ok(deleted)
 }
 
 #[tauri::command]

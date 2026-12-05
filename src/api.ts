@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   ImportResult, ProbeInfo, PullResult, PushOutcome, RecordInput, Stats,
-  StashRecord, SyncPreview, SyncSettings, SyncStatus,
+  StashRecord, SyncPreview, SyncSettings, SyncStatus, TagStat,
 } from './types';
 
 export const api = {
@@ -13,8 +13,12 @@ export const api = {
   listDeletedRecords: () => invoke<StashRecord[]>('list_deleted_records'),
   restoreRecord: (id: string) => invoke<void>('restore_record', { id }),
   permanentlyDeleteRecord: (id: string) => invoke<void>('permanently_delete_record', { id }),
+  emptyRecycleBin: () => invoke<number>('empty_recycle_bin'),
   setPinned: (id: string, pinned: boolean) => invoke<void>('set_pinned', { id, pinned }),
   listTags: () => invoke<string[]>('list_tags'),
+  listTagStats: () => invoke<TagStat[]>('list_tag_stats'),
+  renameTag: (oldTag: string, newTag: string) => invoke<number>('rename_tag', { oldTag, newTag }),
+  deleteTag: (tag: string) => invoke<number>('delete_tag', { tag }),
   getDeviceId: () => invoke<string>('get_device_id'),
   getStats: () => invoke<Stats>('get_stats'),
   exportArchiveBytes: () => invoke<string>('export_archive_bytes'),

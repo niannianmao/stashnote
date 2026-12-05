@@ -127,31 +127,35 @@ CREATE TABLE IF NOT EXISTS sync_state (
         record_type: Option<&str>,
         query: Option<&str>,
     ) -> Result<Vec<Record>, String> {
-        let now = chrono::Utc::now().timestamp();
         let mut sql = String::from(
             "SELECT r.* FROM records r WHERE r.deleted_at IS NULL",
         );
         let has_type = record_type.is_some();
-        let fts_query = query.filter(|q| !q.trim().is_empty())
-            .map(|q| format!("\"{}\"", q.trim().replace('"', "\"\"")));
+        let trimmed_query = query.map(|q| q.trim()).filter(|q| !q.is_empty());
+        let like_pattern = trimmed_query.map(|q| {
+            let escaped = q
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            format!("%{escaped}%")
+        });
         if has_type {
             sql.push_str(" AND r.type = ?1");
         }
-        if fts_query.is_some() {
+        if like_pattern.is_some() {
             let index = if has_type { "?2" } else { "?1" };
             sql.push_str(&format!(
-                " AND r.rowid IN (SELECT rowid FROM records_fts WHERE records_fts MATCH {index})"
+                " AND (r.title LIKE {index} ESCAPE '\\' OR r.search_text LIKE {index} ESCAPE '\\' OR r.tags LIKE {index} ESCAPE '\\')"
             ));
         }
         sql.push_str(" ORDER BY r.pinned DESC, r.updated_at DESC");
-        let _ = now;
 
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let type_ref = record_type.unwrap_or("");
-        let rows = match (has_type, fts_query) {
-            (true, Some(fq)) => stmt.query_map(params![type_ref, fq], Self::row_to_record),
+        let rows = match (has_type, like_pattern) {
+            (true, Some(pat)) => stmt.query_map(params![type_ref, pat], Self::row_to_record),
             (true, None) => stmt.query_map(params![type_ref], Self::row_to_record),
-            (false, Some(fq)) => stmt.query_map(params![fq], Self::row_to_record),
+            (false, Some(pat)) => stmt.query_map(params![pat], Self::row_to_record),
             (false, None) => stmt.query_map([], Self::row_to_record),
         }
         .map_err(|e| format!("查询失败: {e}"))?;
@@ -281,6 +285,127 @@ CREATE TABLE IF NOT EXISTS sync_state (
                 .execute("DELETE FROM records WHERE id=?1", params![id])
                 .map_err(|e| e.to_string())?;
             Ok(())
+        })();
+        if result.is_ok() {
+            self.conn
+                .execute_batch("COMMIT")
+                .map_err(|e| e.to_string())?;
+        } else {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        result
+    }
+
+    pub fn empty_recycle_bin(&self) -> Result<usize, String> {
+        self.conn
+            .execute_batch("BEGIN")
+            .map_err(|e| e.to_string())?;
+        let result = (|| {
+            self.conn
+                .execute(
+                    "DELETE FROM attachments WHERE record_id IN (SELECT id FROM records WHERE deleted_at IS NOT NULL)",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+            let deleted = self
+                .conn
+                .execute("DELETE FROM records WHERE deleted_at IS NOT NULL", [])
+                .map_err(|e| e.to_string())?;
+            Ok(deleted)
+        })();
+        if result.is_ok() {
+            self.conn
+                .execute_batch("COMMIT")
+                .map_err(|e| e.to_string())?;
+        } else {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        result
+    }
+
+    pub fn rename_tag(&self, old_tag: &str, new_tag: &str, device_id: &str) -> Result<usize, String> {
+        let old_trimmed = old_tag.trim();
+        let new_trimmed = new_tag.trim();
+        if old_trimmed.is_empty() || new_trimmed.is_empty() {
+            return Err("标签名不能为空".to_string());
+        }
+        if old_trimmed == new_trimmed {
+            return Ok(0);
+        }
+        let records = self.all_records()?;
+        let now = chrono::Utc::now().timestamp();
+        self.conn
+            .execute_batch("BEGIN")
+            .map_err(|e| e.to_string())?;
+        let result = (|| {
+            let mut updated = 0usize;
+            for record in records {
+                if !record.tags.iter().any(|t| t == old_trimmed) {
+                    continue;
+                }
+                let mut next_tags: Vec<String> = Vec::with_capacity(record.tags.len());
+                for tag in record.tags {
+                    let mapped = if tag == old_trimmed {
+                        new_trimmed.to_string()
+                    } else {
+                        tag
+                    };
+                    if !next_tags.contains(&mapped) {
+                        next_tags.push(mapped);
+                    }
+                }
+                let tags_json = serde_json::to_string(&next_tags).map_err(|e| e.to_string())?;
+                self.conn
+                    .execute(
+                        "UPDATE records SET tags=?2, updated_at=?3, version=version+1, revision=revision+1, device_id=?4 WHERE id=?1",
+                        params![record.id, tags_json, now, device_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                updated += 1;
+            }
+            Ok(updated)
+        })();
+        if result.is_ok() {
+            self.conn
+                .execute_batch("COMMIT")
+                .map_err(|e| e.to_string())?;
+        } else {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        result
+    }
+
+    pub fn delete_tag(&self, tag: &str, device_id: &str) -> Result<usize, String> {
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            return Ok(0);
+        }
+        let records = self.all_records()?;
+        let now = chrono::Utc::now().timestamp();
+        self.conn
+            .execute_batch("BEGIN")
+            .map_err(|e| e.to_string())?;
+        let result = (|| {
+            let mut updated = 0usize;
+            for record in records {
+                if !record.tags.iter().any(|t| t == trimmed) {
+                    continue;
+                }
+                let next_tags: Vec<String> = record
+                    .tags
+                    .into_iter()
+                    .filter(|t| t != trimmed)
+                    .collect();
+                let tags_json = serde_json::to_string(&next_tags).map_err(|e| e.to_string())?;
+                self.conn
+                    .execute(
+                        "UPDATE records SET tags=?2, updated_at=?3, version=version+1, revision=revision+1, device_id=?4 WHERE id=?1",
+                        params![record.id, tags_json, now, device_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                updated += 1;
+            }
+            Ok(updated)
         })();
         if result.is_ok() {
             self.conn
@@ -545,6 +670,53 @@ mod tests {
         assert_eq!(db.list_records(None, None).unwrap().len(), 0);
         assert_eq!(db.all_records().unwrap().len(), 1);
         assert!(db.all_records().unwrap()[0].deleted_at.is_some());
+        assert_eq!(db.empty_recycle_bin().unwrap(), 1);
+        assert_eq!(db.all_records().unwrap().len(), 0);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn tag_rename_and_delete_and_substring_search() {
+        let (db, path) = temp_db();
+        let device = db.get_or_create_device_id().unwrap();
+        let r1 = db.save_record(
+            RecordInput {
+                id: None,
+                record_type: "note".to_string(),
+                title: "项目计划".to_string(),
+                tags: vec!["工作".to_string(), "重要".to_string()],
+                payload: json!({ "text": "买牛奶和面包" }),
+                search_text: "买牛奶和面包".to_string(),
+            },
+            &device,
+        ).unwrap();
+        let r2 = db.save_record(
+            RecordInput {
+                id: None,
+                record_type: "note".to_string(),
+                title: "日常".to_string(),
+                tags: vec!["工作".to_string()],
+                payload: json!({ "text": "hello github" }),
+                search_text: "hello github".to_string(),
+            },
+            &device,
+        ).unwrap();
+
+        // Chinese substring and partial English search
+        assert_eq!(db.list_records(None, Some("牛奶")).unwrap().len(), 1);
+        assert_eq!(db.list_records(None, Some("git")).unwrap().len(), 1);
+        assert_eq!(db.list_records(None, Some("重要")).unwrap().len(), 1);
+
+        // Rename tag with deduplication when merging into existing tag
+        assert_eq!(db.rename_tag("工作", "重要", &device).unwrap(), 2);
+        assert_eq!(db.get_record(&r1.id).unwrap().unwrap().tags, vec!["重要".to_string()]);
+        assert_eq!(db.get_record(&r2.id).unwrap().unwrap().tags, vec!["重要".to_string()]);
+
+        // Delete tag
+        assert_eq!(db.delete_tag("重要", &device).unwrap(), 2);
+        assert!(db.get_record(&r1.id).unwrap().unwrap().tags.is_empty());
+        assert!(db.get_record(&r2.id).unwrap().unwrap().tags.is_empty());
+
         std::fs::remove_file(path).ok();
     }
 }
