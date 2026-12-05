@@ -52,7 +52,7 @@ export function TagPicker({ tags, onChange, t }: Props) {
           {tags.map((tag) => (
             <span className="tag-chip" key={tag}>
               {tag}
-              <button onClick={(e) => { e.stopPropagation(); remove(tag); }}><X size={11} /></button>
+              <button type="button" onClick={(e) => { e.stopPropagation(); remove(tag); }}><X size={11} /></button>
             </span>
           ))}
         </div>
@@ -61,7 +61,7 @@ export function TagPicker({ tags, onChange, t }: Props) {
       {open && (
         <div className="tag-picker-menu">
           {options.length > 0 ? options.map((tag) => (
-            <button key={tag} onClick={(e) => { e.stopPropagation(); add(tag); }}>{tag}</button>
+            <button type="button" key={tag} onClick={(e) => { e.stopPropagation(); add(tag); }}>{tag}</button>
           )) : <div className="tag-menu-empty">{t('noResult')}</div>}
           <form className="tag-custom" onSubmit={(e) => { e.preventDefault(); add(custom); }}>
             <input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={t('customTag')} />

@@ -71,7 +71,7 @@ export function RecordEditor({ record, t, onPatch, onPayload }: Props) {
                 <div className="credential-editor" key={index}>
                   <div className="credential-editor-head">
                     <span>#{index + 1}</span>
-                    <button className="icon-btn" title={t('delete')}
+                    <button type="button" className="icon-btn" title={t('delete')}
                       onClick={() => setCredentials(credentials.filter((_, i) => i !== index))}>
                       <Trash2 size={14} />
                     </button>
@@ -100,7 +100,7 @@ export function RecordEditor({ record, t, onPatch, onPayload }: Props) {
                   </div>
                 </div>
               ))}
-              <button className="add-field" onClick={() => setCredentials([...credentials, newCredential()])}>
+              <button type="button" className="add-field" onClick={() => setCredentials([...credentials, newCredential()])}>
                 <Plus size={14} /> {t('addCredential')}
               </button>
             </div>
@@ -125,13 +125,13 @@ export function RecordEditor({ record, t, onPatch, onPayload }: Props) {
                     onChange={(e) => onPayload({
                       customFields: arr(record.payload, 'customFields').map((f, i) => i === index ? { ...f, value: e.target.value } : f),
                     })} />
-                  <button className="icon-btn" title={t('delete')}
+                  <button type="button" className="icon-btn" title={t('delete')}
                     onClick={() => onPayload({
                       customFields: arr(record.payload, 'customFields').filter((_, i) => i !== index),
                     })}><Trash2 size={14} /></button>
                 </div>
               ))}
-              <button className="add-field" onClick={() => onPayload({
+              <button type="button" className="add-field" onClick={() => onPayload({
                 customFields: [...arr(record.payload, 'customFields'), { name: '', value: '' }],
               })}><Plus size={14} /> {t('addField')}</button>
             </div>

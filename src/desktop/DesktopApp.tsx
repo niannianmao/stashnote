@@ -12,7 +12,7 @@ import { AccountCard } from '../components/AccountCard';
 import { TypeIcon } from '../components/TypeIcon';
 import {
   arr, base64ToBytes, bytesToBase64, copyText, EMPTY_SYNC, formatDate, getCredentials,
-  makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
+  htmlToText, makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
 import type {
   Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
@@ -50,7 +50,7 @@ function buildRecordInput(rec: StashRecord): RecordInput {
     tags: rec.tags,
     payload: rec.payload,
     search_text: rec.type === 'note'
-      ? str(rec.payload, 'text')
+      ? (str(rec.payload, 'text') || htmlToText(str(rec.payload, 'html')))
       : [
           str(rec.payload, 'site'),
           str(rec.payload, 'url'),
@@ -131,6 +131,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       setStats(stat);
       setDeleted(deletedList);
       setTagStats(tagsList);
+      setActiveTag((prev) => (prev && !tagsList.some((item) => item.name === prev) ? null : prev));
     } catch (e) {
       notify(String(e), true);
     }
@@ -163,6 +164,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   }, [refresh, notify]);
 
   const openRecord = useCallback(async (id: string, startEditing = false) => {
+    if (detailRef.current?.id === id && !startEditing) return;
     try {
       await flushSave();
       const rec = await api.getRecord(id);
@@ -272,7 +274,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const togglePin = useCallback(async (record: StashRecord) => {
     try {
       await api.setPinned(record.id, !record.pinned);
-      if (detail?.id === record.id) updateDetail({ pinned: !record.pinned });
+      if (detail?.id === record.id) {
+        if (!isDirtyRef.current) skipSaveRef.current = true;
+        updateDetail({ pinned: !record.pinned });
+      }
       await refresh();
     } catch (e) {
       notify(String(e), true);
@@ -334,10 +339,14 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     const current = detailRef.current;
     if (!current?.id) return;
     const latest = await api.getRecord(current.id);
-    if (latest) {
+    if (latest && latest.deleted_at === null) {
       skipSaveRef.current = true;
       isDirtyRef.current = false;
       setDetail(latest);
+    } else {
+      isDirtyRef.current = false;
+      setDetail(null);
+      setAccountEditing(false);
     }
   }, []);
 
@@ -422,6 +431,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       try {
         await api.importArchiveBytes(data, mode);
         setModal(null);
+        if (saveTimerRef.current) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
         isDirtyRef.current = false;
         setDetail(null);
         setAccountEditing(false);
@@ -477,6 +490,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         }
       } else if (e.key === 'Escape') {
         if (confirm) { setConfirm(null); return; }
+        if (conflict) { setConflict(null); return; }
         if (modal) { setModal(null); setEditingTag(null); return; }
         if (document.activeElement === searchInputRef.current) {
           if (query) {
@@ -493,7 +507,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirm, modal, query, accountEditing, flushSave]);
+  }, [confirm, conflict, modal, query, accountEditing, flushSave]);
 
   const allTags = useMemo(() => tagStats.map((item) => item.name), [tagStats]);
 
@@ -1004,8 +1018,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const applyPull = useCallback(
     async (resolutions: { id: string; choice: string }[]) => {
       try {
+        await flushSave();
         const res = await api.cloudPull(resolutions);
         notify(`${t('syncIdle')} · +${res.added} ~${res.updated}`);
+        await syncOpenDetail();
         await refresh();
         await loadSync();
       } catch (e) {
@@ -1013,7 +1029,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         await loadSync();
       }
     },
-    [notify, t, refresh, loadSync],
+    [flushSave, notify, t, syncOpenDetail, refresh, loadSync],
   );
 
   const startPull = useCallback(async () => {
@@ -1167,6 +1183,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                 <input
                   value={syncForm.dav_url}
                   onChange={(e) => patchSync({ dav_url: e.target.value })}
+                  onBlur={() => void persistSync(syncForm)}
                   placeholder="https://dav.jianguoyun.com/dav/"
                   spellCheck={false}
                 />
@@ -1176,6 +1193,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                 <input
                   value={syncForm.dav_user}
                   onChange={(e) => patchSync({ dav_user: e.target.value })}
+                  onBlur={() => void persistSync(syncForm)}
                   placeholder="you@example.com"
                   spellCheck={false}
                 />
@@ -1186,6 +1204,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                   type="password"
                   value={syncForm.dav_secret}
                   onChange={(e) => patchSync({ dav_secret: e.target.value })}
+                  onBlur={() => void persistSync(syncForm)}
                   placeholder="••••••••"
                 />
               </label>
@@ -1194,6 +1213,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                 <input
                   value={syncForm.dav_dir}
                   onChange={(e) => patchSync({ dav_dir: e.target.value })}
+                  onBlur={() => void persistSync(syncForm)}
                   placeholder="StashNote"
                   spellCheck={false}
                 />

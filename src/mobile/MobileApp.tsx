@@ -13,7 +13,7 @@ import { RecordEditor } from '../components/RecordEditor';
 import { TypeIcon } from '../components/TypeIcon';
 import {
   arr, base64ToBytes, bytesToBase64, copyText, EMPTY_SYNC, formatDate, getCredentials,
-  makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
+  htmlToText, makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
 import type {
   Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
@@ -45,7 +45,7 @@ function buildRecordInput(rec: StashRecord): RecordInput {
     tags: rec.tags,
     payload: rec.payload,
     search_text: rec.type === 'note'
-      ? str(rec.payload, 'text')
+      ? (str(rec.payload, 'text') || htmlToText(str(rec.payload, 'html')))
       : [
           str(rec.payload, 'site'),
           str(rec.payload, 'url'),
@@ -178,6 +178,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       setStats(stat);
       setDeleted(deletedList);
       setTagStats(tagsList);
+      setActiveTag((prev) => (prev && !tagsList.some((item) => item.name === prev) ? null : prev));
     } catch (e) {
       notify(String(e), true);
     }
@@ -366,6 +367,13 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     setDetail(null);
     setEditing(false);
     createdInSessionRef.current = false;
+    setRevealed((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith('detail-')) next[k] = v;
+      }
+      return next;
+    });
   }, [flushSave]);
 
   const finishEditing = useCallback(async () => {
@@ -379,6 +387,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
 
   const handleBack = useCallback(() => {
     if (confirm) { setConfirm(null); return; }
+    if (conflict) { setConflict(null); return; }
     if (modal) {
       if (modal.kind === 'tags' && editingTag) {
         setEditingTag(null);
@@ -406,7 +415,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       danger: true,
       action: async () => { await exit(0); },
     });
-  }, [confirm, modal, editingTag, detail, editing, tab, activeTag, query, filter, t, finishEditing, exitDetail]);
+  }, [confirm, conflict, modal, editingTag, detail, editing, tab, activeTag, query, filter, t, finishEditing, exitDetail]);
 
   useEffect(() => {
     handleBackRef.current = handleBack;
@@ -507,7 +516,10 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
   const togglePin = useCallback(async (record: StashRecord) => {
     try {
       await api.setPinned(record.id, !record.pinned);
-      if (detail?.id === record.id) updateDetail({ pinned: !record.pinned });
+      if (detail?.id === record.id) {
+        if (!isDirtyRef.current) skipSaveRef.current = true;
+        updateDetail({ pinned: !record.pinned });
+      }
       await refresh();
     } catch (e) {
       notify(String(e), true);
@@ -592,10 +604,14 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     const current = detailRef.current;
     if (!current?.id) return;
     const latest = await api.getRecord(current.id);
-    if (latest) {
+    if (latest && latest.deleted_at === null) {
       skipSaveRef.current = true;
       isDirtyRef.current = false;
       setDetail(latest);
+    } else {
+      isDirtyRef.current = false;
+      setDetail(null);
+      setEditing(false);
     }
   }, []);
 
@@ -679,6 +695,11 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
       try {
         await api.importArchiveBytes(data, mode);
         setModal(null);
+        if (saveTimerRef.current) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        isDirtyRef.current = false;
         setDetail(null);
         setEditing(false);
         await refresh();
@@ -1440,6 +1461,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                   <input
                     value={syncForm.dav_url}
                     onChange={(e) => patchSync({ dav_url: e.target.value })}
+                    onBlur={() => void persistSync(syncForm)}
                     placeholder="https://dav.jianguoyun.com/dav/"
                     autoCapitalize="off"
                     autoCorrect="off"
@@ -1451,6 +1473,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                   <input
                     value={syncForm.dav_user}
                     onChange={(e) => patchSync({ dav_user: e.target.value })}
+                    onBlur={() => void persistSync(syncForm)}
                     placeholder="you@example.com"
                     inputMode="email"
                     autoCapitalize="off"
@@ -1465,6 +1488,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                     className="sync-secret"
                     value={syncForm.dav_secret}
                     onChange={(e) => patchSync({ dav_secret: e.target.value })}
+                    onBlur={() => void persistSync(syncForm)}
                     placeholder="••••••••"
                     autoComplete="off"
                     autoCapitalize="off"
@@ -1478,6 +1502,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                   <input
                     value={syncForm.dav_dir}
                     onChange={(e) => patchSync({ dav_dir: e.target.value })}
+                    onBlur={() => void persistSync(syncForm)}
                     placeholder="StashNote"
                     autoCapitalize="off"
                     autoCorrect="off"

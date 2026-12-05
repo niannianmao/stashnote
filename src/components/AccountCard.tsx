@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Copy, ExternalLink, Eye, EyeOff } from 'lucide-react';
 import { copyText, getCredentials, openExternalUrl, str } from '../shared';
 import type { TranslationKey } from '../i18n';
@@ -15,8 +15,14 @@ interface Props {
 export function AccountCard({ record, t, onCopied, compact = false, hideHeader = false }: Props) {
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setRevealed({});
+    setExpanded(false);
+  }, [record.id]);
+
   const credentials = getCredentials(record.payload);
-  const shownCredentials = expanded ? credentials : credentials.slice(0, 2);
+  const shownCredentials = compact && !expanded ? credentials.slice(0, 2) : credentials;
   const url = str(record.payload, 'url');
   const site = str(record.payload, 'site') || record.title;
 
@@ -87,7 +93,7 @@ export function AccountCard({ record, t, onCopied, compact = false, hideHeader =
             )}
           </div>
         ))}
-        {credentials.length > 2 && (
+        {compact && credentials.length > 2 && (
           <button
             type="button"
             className="cred-expand"
