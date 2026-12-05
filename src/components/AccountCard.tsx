@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, ExternalLink, Eye, EyeOff } from 'lucide-react';
+import { ChevronDown, ChevronUp, Copy, ExternalLink, Eye, EyeOff } from 'lucide-react';
 import { copyText, getCredentials, openExternalUrl, str } from '../shared';
 import type { TranslationKey } from '../i18n';
 import type { StashRecord } from '../types';
@@ -14,7 +14,9 @@ interface Props {
 
 export function AccountCard({ record, t, onCopied, compact = false, hideHeader = false }: Props) {
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
+  const [expanded, setExpanded] = useState(false);
   const credentials = getCredentials(record.payload);
+  const shownCredentials = expanded ? credentials : credentials.slice(0, 2);
   const url = str(record.payload, 'url');
   const site = str(record.payload, 'site') || record.title;
 
@@ -48,7 +50,7 @@ export function AccountCard({ record, t, onCopied, compact = false, hideHeader =
         </div>
       )}
       <div className="account-card-body">
-        {credentials.map((cred, index) => (
+        {shownCredentials.map((cred, index) => (
           <div className="account-credential" key={index}>
             {cred.label && <div className="cred-label">{cred.label}</div>}
             <div className="cred-row">
@@ -85,6 +87,22 @@ export function AccountCard({ record, t, onCopied, compact = false, hideHeader =
             )}
           </div>
         ))}
+        {credentials.length > 2 && (
+          <button
+            type="button"
+            className="cred-expand"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded((v) => !v);
+            }}
+          >
+            {expanded ? (
+              <><ChevronUp size={12} />{t('collapse')}</>
+            ) : (
+              <><ChevronDown size={12} />{t('showMoreCount')} ({credentials.length - 2})</>
+            )}
+          </button>
+        )}
       </div>
     </div>
   );

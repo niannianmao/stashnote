@@ -824,7 +824,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
         )}
 
         {isAccount && hasFilledCred && (
-          <div className="mobile-cred-list" onClick={(e) => e.stopPropagation()}>
+          <div className="mobile-cred-list">
             {shownCreds.map((cred, index) => {
               const revealKey = `${record.id}-${index}`;
               const isShown = !!revealed[revealKey];
@@ -839,7 +839,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                         type="button"
                         className="cred-action"
                         title={t('copy')}
-                        onClick={() => void copyField(cred.username, t('username'))}
+                        onClick={(e) => { e.stopPropagation(); void copyField(cred.username, t('username')); }}
                       >
                         <Copy size={15} />
                       </button>
@@ -855,7 +855,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                         type="button"
                         className="cred-action"
                         title={isShown ? t('hide') : t('show')}
-                        onClick={() => setRevealed((prev) => ({ ...prev, [revealKey]: !isShown }))}
+                        onClick={(e) => { e.stopPropagation(); setRevealed((prev) => ({ ...prev, [revealKey]: !isShown })); }}
                       >
                         {isShown ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
@@ -863,7 +863,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                         type="button"
                         className="cred-action"
                         title={t('copy')}
-                        onClick={() => void copyField(cred.password, t('password'), true)}
+                        onClick={(e) => { e.stopPropagation(); void copyField(cred.password, t('password'), true); }}
                       >
                         <Copy size={15} />
                       </button>
@@ -877,7 +877,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                         type="button"
                         className="cred-action"
                         title={t('copy')}
-                        onClick={() => void copyField(cred.totp, 'TOTP', true)}
+                        onClick={(e) => { e.stopPropagation(); void copyField(cred.totp, 'TOTP', true); }}
                       >
                         <Copy size={15} />
                       </button>
@@ -890,7 +890,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
               <button
                 type="button"
                 className="mobile-expand-creds"
-                onClick={() => setExpandedCreds((prev) => ({ ...prev, [record.id]: !showAllCreds }))}
+                onClick={(e) => { e.stopPropagation(); setExpandedCreds((prev) => ({ ...prev, [record.id]: !showAllCreds })); }}
               >
                 {showAllCreds ? (
                   <><ChevronUp size={14} />{t('collapse')}</>

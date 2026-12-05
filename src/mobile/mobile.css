@@ -386,6 +386,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  align-self: flex-start;
+  width: fit-content;
   border: none;
   background: transparent;
   padding: 2px 0;

@@ -515,8 +515,12 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
     const isSelected = detail?.id === record.id;
 
     return (
-      <div key={record.id} className={`record-entry ${isSelected ? 'selected' : ''} ${record.pinned ? 'is-pinned' : ''}`}>
-        <div className="record-entry-head" onClick={() => void openRecord(record.id)}>
+      <div
+        key={record.id}
+        className={`record-entry ${isSelected ? 'selected' : ''} ${record.pinned ? 'is-pinned' : ''}`}
+        onClick={() => void openRecord(record.id)}
+      >
+        <div className="record-entry-head">
           <span className="record-icon">
             <TypeIcon kind={isAccount ? 'account' : 'note'} size={17} />
           </span>
@@ -556,7 +560,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         </div>
 
         {!isAccount && snippet && (
-          <div className="record-snippet" onClick={() => void openRecord(record.id)}>
+          <div className="record-snippet">
             {snippet}
           </div>
         )}
@@ -566,7 +570,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
         )}
 
         {record.tags.length > 0 && (
-          <div className="record-entry-tags" onClick={() => void openRecord(record.id)}>
+          <div className="record-entry-tags">
             {record.tags.slice(0, 3).map((tag) => (
               <button
                 type="button"
