@@ -394,6 +394,40 @@ pub fn apply(
     })
 }
 
+/// 一键双向同步：先静默拉取合并远端无冲突改动，再按需推送本地改动；有冲突时停止并返回冲突数。
+#[derive(serde::Serialize)]
+pub struct QuickSyncOutcome {
+    pub configured: bool,
+    pub pushed: bool,
+    pub added: usize,
+    pub updated: usize,
+    pub conflicts: usize,
+}
+
+pub fn quick_sync(app: &AppHandle, state: &State<'_, AppState>) -> Result<QuickSyncOutcome, String> {
+    let settings = {
+        let db = state.db.lock().map_err(|_| "数据库锁定失败".to_string())?;
+        load_settings(&db)?
+    };
+    if !settings.configured() {
+        return Ok(QuickSyncOutcome {
+            configured: false,
+            pushed: false,
+            added: 0,
+            updated: 0,
+            conflicts: 0,
+        });
+    }
+    let out = push(app, state)?;
+    Ok(QuickSyncOutcome {
+        configured: true,
+        pushed: out.pushed,
+        added: out.added,
+        updated: out.updated,
+        conflicts: out.conflicts,
+    })
+}
+
 // ---------------------------------------------------------------- 后台自动推送
 
 pub fn spawn_autopush(app: AppHandle) {

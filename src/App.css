@@ -84,3 +84,134 @@ input:focus, textarea:focus { border-color: var(--accent); }
 .credential-editor-list { display: flex; flex-direction: column; gap: 12px; }
 .credential-editor { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--surface-2); }
 .credential-editor-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-faint); margin-bottom: 10px; }
+
+.search-mark {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: 600;
+}
+
+/* Lightweight Markdown & Checklist Preview */
+.note-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text-main);
+  word-break: break-word;
+  user-select: text;
+}
+.md-p { margin: 0; }
+.md-spacer { height: 6px; }
+.md-h { font-weight: 600; line-height: 1.4; margin-top: 6px; }
+.md-h1 { font-size: 19px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.md-h2 { font-size: 16.5px; }
+.md-h3 { font-size: 15px; }
+.md-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.md-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-size: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-link:hover { background: transparent; opacity: 0.85; }
+.md-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 3px 4px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.md-task:hover { background: var(--surface-2); }
+.md-checkbox {
+  width: 17px;
+  height: 17px;
+  min-width: 17px;
+  min-height: 17px;
+  padding: 0;
+  margin-top: 4px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  justify-content: center;
+  color: #fff;
+}
+.md-checkbox.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.md-task.is-done .md-task-text {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+.md-li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.md-bullet {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+.md-quote {
+  margin: 2px 0;
+  padding: 4px 12px;
+  border-left: 3px solid var(--accent-border);
+  background: var(--surface-2);
+  border-radius: 0 7px 7px 0;
+  color: var(--text-muted);
+}
+.md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 6px 0;
+}
+.md-code-block {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--surface-2);
+  margin: 4px 0;
+}
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.md-code-head button {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.md-code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+}

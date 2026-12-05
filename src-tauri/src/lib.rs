@@ -21,6 +21,10 @@ pub fn run() {
             let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let db = Db::open(&dir.join("stashnote.db"))?;
+            let retention = db.get_recycle_retention_days().unwrap_or(0);
+            if retention > 0 {
+                let _ = db.purge_expired_deleted(retention);
+            }
             let device_id = db.get_or_create_device_id()?;
             app.manage(AppState {
                 db: Mutex::new(db),
@@ -39,6 +43,8 @@ pub fn run() {
             commands::restore_record,
             commands::permanently_delete_record,
             commands::empty_recycle_bin,
+            commands::get_recycle_retention_days,
+            commands::set_recycle_retention_days,
             commands::set_pinned,
             commands::list_tags,
             commands::list_tag_stats,
@@ -65,6 +71,7 @@ pub fn run() {
             commands::sync_push_now,
             commands::cloud_preview,
             commands::cloud_pull,
+            commands::cloud_quick_sync,
         ])
         .run(tauri::generate_context!())
         .expect("error while running StashNote");

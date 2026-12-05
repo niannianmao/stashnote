@@ -323,6 +323,70 @@ CREATE TABLE IF NOT EXISTS sync_state (
         result
     }
 
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row("SELECT value FROM app_meta WHERE key=?1", params![key], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO app_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![key, value],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_recycle_retention_days(&self) -> Result<u32, String> {
+        Ok(self
+            .get_meta("recycle_retention_days")?
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0))
+    }
+
+    pub fn set_recycle_retention_days(&self, days: u32) -> Result<(), String> {
+        self.set_meta("recycle_retention_days", &days.to_string())
+    }
+
+    pub fn purge_expired_deleted(&self, days: u32) -> Result<usize, String> {
+        if days == 0 {
+            return Ok(0);
+        }
+        let cutoff = chrono::Utc::now().timestamp() - (days as i64) * 86_400;
+        self.conn
+            .execute_batch("BEGIN")
+            .map_err(|e| e.to_string())?;
+        let result = (|| {
+            self.conn
+                .execute(
+                    "DELETE FROM attachments WHERE record_id IN (SELECT id FROM records WHERE deleted_at IS NOT NULL AND deleted_at < ?1)",
+                    params![cutoff],
+                )
+                .map_err(|e| e.to_string())?;
+            let deleted = self
+                .conn
+                .execute(
+                    "DELETE FROM records WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
+                    params![cutoff],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(deleted)
+        })();
+        if result.is_ok() {
+            self.conn
+                .execute_batch("COMMIT")
+                .map_err(|e| e.to_string())?;
+        } else {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        result
+    }
+
     pub fn rename_tag(&self, old_tag: &str, new_tag: &str, device_id: &str) -> Result<usize, String> {
         let old_trimmed = old_tag.trim();
         let new_trimmed = new_tag.trim();

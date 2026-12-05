@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  ImportResult, ProbeInfo, PullResult, PushOutcome, RecordInput, Stats,
+  ImportResult, ProbeInfo, PullResult, PushOutcome, QuickSyncOutcome, RecordInput, Stats,
   StashRecord, SyncPreview, SyncSettings, SyncStatus, TagStat,
 } from './types';
 
@@ -14,6 +14,8 @@ export const api = {
   restoreRecord: (id: string) => invoke<void>('restore_record', { id }),
   permanentlyDeleteRecord: (id: string) => invoke<void>('permanently_delete_record', { id }),
   emptyRecycleBin: () => invoke<number>('empty_recycle_bin'),
+  getRecycleRetentionDays: () => invoke<number>('get_recycle_retention_days'),
+  setRecycleRetentionDays: (days: number) => invoke<number>('set_recycle_retention_days', { days }),
   setPinned: (id: string, pinned: boolean) => invoke<void>('set_pinned', { id, pinned }),
   listTags: () => invoke<string[]>('list_tags'),
   listTagStats: () => invoke<TagStat[]>('list_tag_stats'),
@@ -46,4 +48,5 @@ export const api = {
   cloudPreview: () => invoke<SyncPreview>('cloud_preview'),
   cloudPull: (resolutions: { id: string; choice: string }[]) =>
     invoke<PullResult>('cloud_pull', { resolutions }),
+  cloudQuickSync: () => invoke<QuickSyncOutcome>('cloud_quick_sync'),
 };

@@ -59,6 +59,15 @@ export interface ConflictResolution {
 
 export type Lang = 'zh' | 'en';
 export type Theme = 'light' | 'dark';
+export type SortMode = 'updated' | 'created' | 'title';
+
+export interface QuickSyncOutcome {
+  configured: boolean;
+  pushed: boolean;
+  added: number;
+  updated: number;
+  conflicts: number;
+}
 
 export interface SyncSettings {
   backend: string;

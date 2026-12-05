@@ -1,6 +1,6 @@
-import { useCallback } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { arr, getCredentials, newCredential, str } from '../shared';
+import { useCallback, useRef } from 'react';
+import { ListTodo, Plus, Trash2 } from 'lucide-react';
+import { arr, getCredentials, htmlToText, newCredential, str } from '../shared';
 import { TagPicker } from './TagPicker';
 import type { TranslationKey } from '../i18n';
 import type { StashRecord } from '../types';
@@ -14,10 +14,32 @@ interface Props {
 }
 
 export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: Props) {
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
+
   const noteText = useCallback(() => {
     const text = str(record.payload, 'text');
-    return text || str(record.payload, 'html');
+    return text || htmlToText(str(record.payload, 'html'));
   }, [record.payload]);
+
+  const insertTaskLine = () => {
+    const current = noteText();
+    const el = noteInputRef.current;
+    if (el) {
+      const start = el.selectionStart ?? current.length;
+      const prefix = start > 0 && current[start - 1] !== '\n' ? '\n' : '';
+      const inserted = `${prefix}- [ ] `;
+      const next = current.slice(0, start) + inserted + current.slice(start);
+      onPayload({ text: next, html: '' });
+      window.setTimeout(() => {
+        el.focus();
+        const pos = start + inserted.length;
+        el.setSelectionRange(pos, pos);
+      }, 0);
+    } else {
+      const prefix = current && !current.endsWith('\n') ? '\n' : '';
+      onPayload({ text: `${current}${prefix}- [ ] `, html: '' });
+    }
+  };
 
   const credentials = getCredentials(record.payload);
   const setCredentials = (list: typeof credentials) => onPayload({
@@ -40,24 +62,32 @@ export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: 
       </div>
 
       {record.type === 'note' ? (
-        <textarea
-          className="plain-editor"
-          value={noteText()}
-          onChange={(e) => onPayload({ text: e.target.value, html: '' })}
-          placeholder={t('notePlaceholder')}
-          spellCheck={false}
-        />
+        <div className="plain-editor-wrap">
+          <div className="plain-editor-bar">
+            <button type="button" className="note-tool-btn" onClick={insertTaskLine}>
+              <ListTodo size={13} />{t('insertChecklist')}
+            </button>
+          </div>
+          <textarea
+            ref={noteInputRef}
+            className="plain-editor"
+            value={noteText()}
+            onChange={(e) => onPayload({ text: e.target.value, html: '' })}
+            placeholder={t('notePlaceholder')}
+            spellCheck={false}
+          />
+        </div>
       ) : (
         <div className="account-form">
           <div className="form-section">
             <div className="form-section-title">{t('siteInfo')}</div>
             <div className="form-grid">
-              <label className="full">
+              <label>
                 <span>{t('site')}</span>
                 <input value={str(record.payload, 'site')}
                   onChange={(e) => onPayload({ site: e.target.value })} />
               </label>
-              <label className="full">
+              <label>
                 <span>{t('url')}</span>
                 <input value={str(record.payload, 'url')}
                   onChange={(e) => onPayload({ url: e.target.value })} />
@@ -68,39 +98,45 @@ export function RecordEditor({ record, t, onPatch, onPayload, mobile = false }: 
           <div className="form-section">
             <div className="form-section-title">{t('credentials')}</div>
             <div className="credential-editor-list">
-              {credentials.map((cred, index) => (
-                <div className="credential-editor" key={index}>
-                  <div className="credential-editor-head">
-                    <span>#{index + 1}</span>
-                    <button type="button" className="icon-btn" title={t('delete')}
-                      onClick={() => setCredentials(credentials.filter((_, i) => i !== index))}>
-                      <Trash2 size={14} />
-                    </button>
+              {credentials.map((cred, index) => {
+                const canDelete = credentials.length > 1
+                  || Boolean(cred.label || cred.username || cred.password || cred.totp);
+                return (
+                  <div className="credential-editor" key={index}>
+                    <div className="credential-editor-head">
+                      <span>{cred.label || `${t('credentialGroup')} #${index + 1}`}</span>
+                      {canDelete && (
+                        <button type="button" className="icon-btn" title={t('delete')}
+                          onClick={() => setCredentials(credentials.filter((_, i) => i !== index))}>
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="form-grid">
+                      <label className="full">
+                        <span>{t('credentialLabel')}</span>
+                        <input value={cred.label} placeholder={t('credentialLabel')}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, label: e.target.value } : c))} />
+                      </label>
+                      <label>
+                        <span>{t('username')}</span>
+                        <input value={cred.username}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, username: e.target.value } : c))} />
+                      </label>
+                      <label>
+                        <span>{t('password')}</span>
+                        <input type="text" value={cred.password}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, password: e.target.value } : c))} />
+                      </label>
+                      <label className="full">
+                        <span>{t('totp')}</span>
+                        <input value={cred.totp}
+                          onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, totp: e.target.value } : c))} />
+                      </label>
+                    </div>
                   </div>
-                  <div className="form-grid">
-                    <label className="full">
-                      <span>{t('credentialLabel')}</span>
-                      <input value={cred.label} placeholder={t('credentialLabel')}
-                        onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, label: e.target.value } : c))} />
-                    </label>
-                    <label>
-                      <span>{t('username')}</span>
-                      <input value={cred.username}
-                        onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, username: e.target.value } : c))} />
-                    </label>
-                    <label>
-                      <span>{t('password')}</span>
-                      <input type="text" value={cred.password}
-                        onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, password: e.target.value } : c))} />
-                    </label>
-                    <label className="full">
-                      <span>{t('totp')}</span>
-                      <input value={cred.totp}
-                        onChange={(e) => setCredentials(credentials.map((c, i) => i === index ? { ...c, totp: e.target.value } : c))} />
-                    </label>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
               <button type="button" className="add-field" onClick={() => setCredentials([...credentials, newCredential()])}>
                 <Plus size={14} /> {t('addCredential')}
               </button>

@@ -232,6 +232,25 @@ pub fn empty_recycle_bin(state: State<'_, AppState>) -> Result<usize, String> {
 }
 
 #[tauri::command]
+pub fn get_recycle_retention_days(state: State<'_, AppState>) -> Result<u32, String> {
+    let db = db_lock(&state)?;
+    db.get_recycle_retention_days()
+}
+
+#[tauri::command]
+pub fn set_recycle_retention_days(state: State<'_, AppState>, days: u32) -> Result<usize, String> {
+    let purged = {
+        let db = db_lock(&state)?;
+        db.set_recycle_retention_days(days)?;
+        db.purge_expired_deleted(days)?
+    };
+    if purged > 0 {
+        crate::engine::mark_dirty(&state);
+    }
+    Ok(purged)
+}
+
+#[tauri::command]
 pub fn set_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> Result<(), String> {
     {
         let db = db_lock(&state)?;
@@ -700,6 +719,16 @@ pub async fn cloud_pull(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         crate::engine::apply(&app, &state, resolutions)
+    })
+    .await
+    .map_err(|e| format!("同步失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cloud_quick_sync(app: AppHandle) -> Result<crate::engine::QuickSyncOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::engine::quick_sync(&app, &state)
     })
     .await
     .map_err(|e| format!("同步失败: {e}"))?

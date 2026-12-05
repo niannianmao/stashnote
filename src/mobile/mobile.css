@@ -121,6 +121,36 @@
 .mobile-app .icon-btn:active { background: var(--surface-hover); }
 .mobile-app .icon-btn.danger-icon { color: var(--danger); }
 .mobile-app .pinned { color: var(--accent); fill: var(--accent-soft); }
+.mobile-sync-btn {
+  position: relative;
+}
+.mobile-sync-btn.failed,
+.mobile-sync-btn.pending_conflict {
+  color: var(--danger);
+}
+.mobile-sync-btn.pushing {
+  color: var(--accent);
+}
+.sync-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1.5px solid var(--surface);
+}
+.sync-dot.error {
+  background: var(--danger);
+}
+@keyframes mobileSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.mobile-app .spin {
+  animation: mobileSpin 0.9s linear infinite;
+}
 
 /* Sticky Search & Filter Zone */
 .mobile-sticky-filters {
@@ -132,7 +162,14 @@
   flex-direction: column;
   gap: 9px;
 }
+.mobile-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .mobile-search {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -142,6 +179,16 @@
   background: var(--surface-2);
   color: var(--text-faint);
   min-height: 42px;
+}
+.mobile-sort-btn {
+  flex-shrink: 0;
+  min-height: 42px;
+  padding: 0 11px;
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  gap: 4px;
 }
 .mobile-search:focus-within {
   border-color: var(--accent);
@@ -1335,18 +1382,51 @@ button.mobile-mini-tag.active {
   background: transparent;
   padding: 8px 2px;
 }
+.mobile-app .plain-editor-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.mobile-app .plain-editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.mobile-app .note-tool-btn {
+  min-height: 30px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  gap: 5px;
+}
 .mobile-app .plain-editor {
   flex: 1;
   width: 100%;
-  min-height: 44dvh;
+  min-height: 42dvh;
   resize: none;
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  border: none;
+  border-radius: 0;
   padding: 14px;
   font-size: 16px;
   line-height: 1.7;
-  background: var(--surface);
+  background: transparent;
   color: var(--text-main);
+}
+.sheet-retention-tip {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.mobile-retention-item {
+  flex-wrap: wrap;
 }
 .mobile-app .tag-picker {
   position: relative;
@@ -1564,11 +1644,11 @@ button.mobile-mini-tag.active {
 /* 网盘同步 */
 .mobile-sync-form {
   display: grid;
-  gap: 8px;
-  padding: 12px 14px;
-  background: var(--surface);
-  border-radius: 12px;
-  margin-bottom: 8px;
+  gap: 10px;
+  padding: 8px 0 4px;
+  background: transparent;
+  border-top: 1px solid var(--border);
+  margin-bottom: 4px;
 }
 .mobile-sync-form .sync-field {
   display: grid;

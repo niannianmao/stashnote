@@ -5,18 +5,20 @@ import {
   Home, Settings as SettingsIcon, Pin, PinOff, Trash2,
   RotateCcw, Download, Upload, Languages, Sun, Moon, Search, Plus, X,
   AlertTriangle, Check, Info, Copy, ExternalLink, Pencil, Cloud, RefreshCw, FolderOpen,
-  SlidersHorizontal, Tag,
+  SlidersHorizontal, Tag, Eye, ArrowUpDown,
 } from 'lucide-react';
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
 import { AccountCard } from '../components/AccountCard';
 import { TypeIcon } from '../components/TypeIcon';
+import { HighlightText } from '../components/HighlightText';
+import { NotePreview } from '../components/NotePreview';
 import {
   arr, base64ToBytes, bytesToBase64, copyText, EMPTY_SYNC, formatDate, getCredentials,
   htmlToText, makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
 import type {
-  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
+  Lang, RecordInput, RecordType, SortMode, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
 } from '../types';
 import './desktop.css';
 
@@ -69,6 +71,10 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const [deleted, setDeleted] = useState<StashRecord[]>([]);
   const [tagStats, setTagStats] = useState<TagStat[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
+  const [sortMode, setSortMode] = useState<SortMode>(() => {
+    const saved = localStorage.getItem('stashnote-sort');
+    return saved === 'created' || saved === 'title' ? saved : 'updated';
+  });
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activeTags, setActiveTags] = useState<string[]>([]);
@@ -77,6 +83,8 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   const [editingTag, setEditingTag] = useState<{ name: string; value: string } | null>(null);
   const [detail, setDetail] = useState<StashRecord | null>(null);
   const [accountEditing, setAccountEditing] = useState(false);
+  const [notePreviewMode, setNotePreviewMode] = useState(false);
+  const [recycleRetention, setRecycleRetention] = useState<number>(0);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [stats, setStats] = useState<Stats | null>(null);
   const [deviceId, setDeviceId] = useState('');
@@ -149,7 +157,12 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
   }, [refresh]);
 
   useEffect(() => {
+    localStorage.setItem('stashnote-sort', sortMode);
+  }, [sortMode]);
+
+  useEffect(() => {
     api.getDeviceId().then(setDeviceId).catch(() => setDeviceId('—'));
+    api.getRecycleRetentionDays().then(setRecycleRetention).catch(() => setRecycleRetention(0));
   }, []);
 
   const flushSave = useCallback(async (target?: StashRecord | null) => {
@@ -180,6 +193,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       isDirtyRef.current = false;
       setDetail(rec);
       setAccountEditing(rec.type === 'account' ? startEditing : false);
+      setNotePreviewMode(false);
       setSaveState('idle');
     } catch (e) {
       notify(String(e), true);
@@ -207,6 +221,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       isDirtyRef.current = false;
       setDetail(record);
       setAccountEditing(type === 'account');
+      setNotePreviewMode(false);
       setPage('home');
       setModal(null);
       setSaveState('idle');
@@ -544,12 +559,20 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       : sortedTagStats;
   }, [sortedTagStats, tagSearch]);
 
-  const visibleRecords = useMemo(
-    () => (activeTags.length > 0
+  const visibleRecords = useMemo(() => {
+    const filtered = activeTags.length > 0
       ? records.filter((r) => activeTags.every((tag) => r.tags.includes(tag)))
-      : records),
-    [records, activeTags],
-  );
+      : records;
+    const labelOf = (r: StashRecord) => (
+      r.type === 'account' ? (str(r.payload, 'site') || r.title || '') : (r.title || '')
+    );
+    return [...filtered].sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (sortMode === 'created') return b.created_at - a.created_at;
+      if (sortMode === 'title') return labelOf(a).localeCompare(labelOf(b));
+      return b.updated_at - a.updated_at;
+    });
+  }, [records, activeTags, sortMode]);
 
   const pinnedRecords = useMemo(() => visibleRecords.filter((r) => r.pinned), [visibleRecords]);
   const regularRecords = useMemo(() => visibleRecords.filter((r) => !r.pinned), [visibleRecords]);
@@ -574,7 +597,9 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
             <TypeIcon kind={isAccount ? 'account' : 'note'} size={17} />
           </span>
           <div className="record-main">
-            <div className="record-title">{title}</div>
+            <div className="record-title">
+              <HighlightText text={title} query={query} />
+            </div>
             {isAccount && url ? (
               <button
                 type="button"
@@ -610,7 +635,7 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
 
         {!isAccount && snippet && (
           <div className="record-snippet">
-            {snippet}
+            <HighlightText text={snippet} query={query} />
           </div>
         )}
 
@@ -731,31 +756,28 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       <div className="workspace-topbar">
         <div className="topbar-left">
           <h1>{t('home')}</h1>
-          <div className="stat-pills">
+          {syncStatus?.configured && (
             <button
               type="button"
-              className={`stat-pill ${filter === 'note' ? 'active' : ''}`}
-              onClick={() => setFilter(filter === 'note' ? 'all' : 'note')}
+              className={`topbar-sync-pill ${syncBusy ? 'pushing' : syncStatus.status}`}
+              onClick={() => void runQuickSync(false)}
+              disabled={syncBusy}
+              title={t('quickSync')}
             >
-              <TypeIcon kind="note" size={14} />
-              <span>{t('notes')}</span>
-              <strong>{stats?.notes ?? 0}</strong>
+              <RefreshCw size={12} className={syncBusy ? 'spin' : ''} />
+              <span>
+                {syncBusy
+                  ? t('syncPushing')
+                  : syncStatus.status === 'pending_conflict'
+                    ? t('syncConflicts')
+                    : syncStatus.status === 'failed'
+                      ? t('syncFailed')
+                      : syncStatus.pending
+                        ? t('syncPending')
+                        : t('syncIdle')}
+              </span>
             </button>
-            <button
-              type="button"
-              className={`stat-pill ${filter === 'account' ? 'active' : ''}`}
-              onClick={() => setFilter(filter === 'account' ? 'all' : 'account')}
-            >
-              <TypeIcon kind="account" size={14} />
-              <span>{t('accounts')}</span>
-              <strong>{stats?.accounts ?? 0}</strong>
-            </button>
-            <div className="stat-pill static">
-              <TypeIcon kind="archive" size={14} />
-              <span>{t('attachments')}</span>
-              <strong>{stats?.attachments ?? 0}</strong>
-            </div>
-          </div>
+          )}
         </div>
         <div className="topbar-right">
           <span className="shortcut-tip">{t('shortcutsHint')}</span>
@@ -782,6 +804,15 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                 </button>
               )}
             </div>
+            <button
+              type="button"
+              className="sort-cycle-btn"
+              title={sortMode === 'updated' ? t('sortUpdated') : sortMode === 'created' ? t('sortCreated') : t('sortTitle')}
+              onClick={() => setSortMode((prev) => (prev === 'updated' ? 'created' : prev === 'created' ? 'title' : 'updated'))}
+            >
+              <ArrowUpDown size={13} />
+              <span>{sortMode === 'updated' ? t('sortUpdated') : sortMode === 'created' ? t('sortCreated') : t('sortTitle')}</span>
+            </button>
           </div>
 
           <div className="filter-row">
@@ -1008,10 +1039,22 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                 </div>
 
                 <div className="editor-meta-right">
+                  {detail.type === 'note' && (
+                    <button
+                      type="button"
+                      className={notePreviewMode ? 'edit-toggle-btn' : ''}
+                      onClick={() => {
+                        if (!notePreviewMode) void flushSave();
+                        setNotePreviewMode((prev) => !prev);
+                      }}
+                    >
+                      {notePreviewMode ? <><Pencil size={13} />{t('edit')}</> : <><Eye size={13} />{t('preview')}</>}
+                    </button>
+                  )}
                   {detail.type === 'note' && (str(detail.payload, 'text') || str(detail.payload, 'html')) && (
                     <button
                       type="button"
-                      onClick={() => void copyValue(str(detail.payload, 'text') || str(detail.payload, 'html'), t('notes'))}
+                      onClick={() => void copyValue(str(detail.payload, 'text') || htmlToText(str(detail.payload, 'html')), t('notes'))}
                     >
                       <Copy size={13} />{t('copyText')}
                     </button>
@@ -1048,6 +1091,36 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
               {detail.type === 'account' && !accountEditing ? (
                 <div className="pc-account-scroll">
                   {renderAccountView(detail)}
+                </div>
+              ) : detail.type === 'note' && notePreviewMode ? (
+                <div className="pc-note-preview-scroll">
+                  <div className="pc-note-preview-head">
+                    <h2>{detail.title || t('untitled')}</h2>
+                    {detail.tags.length > 0 && (
+                      <div className="pc-account-tags">
+                        {detail.tags.map((tag) => (
+                          <button
+                            type="button"
+                            key={tag}
+                            className={`mini-tag ${activeTags.includes(tag) ? 'active' : ''}`}
+                            onClick={() => toggleFilterTag(tag)}
+                          >
+                            #{tag}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {(str(detail.payload, 'text') || str(detail.payload, 'html')) ? (
+                    <NotePreview
+                      content={str(detail.payload, 'text') || htmlToText(str(detail.payload, 'html'))}
+                      t={t}
+                      onToggleTask={(next) => updatePayload({ text: next, html: '' })}
+                      onCopied={notify}
+                    />
+                  ) : (
+                    <p className="pc-note-preview-empty">{t('emptyNoteBody')}</p>
+                  )}
                 </div>
               ) : (
                 <RecordEditor record={detail} t={t} onPatch={updateDetail} onPayload={updatePayload} />
@@ -1102,6 +1175,64 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
       /* 忽略 */
     }
   }, []);
+
+  const runQuickSync = useCallback(async (silent = false) => {
+    setSyncBusy(true);
+    try {
+      await flushSave();
+      const out = await api.cloudQuickSync();
+      if (!out.configured) return;
+      if (out.conflicts > 0) {
+        if (!silent) {
+          const preview = await api.cloudPreview();
+          const choices: Record<string, string> = {};
+          for (const c of preview.conflicts) choices[c.id] = 'remote';
+          setConflict({ preview, choices });
+        } else {
+          notify(t('syncConflictPending'), true);
+        }
+      } else {
+        if (out.added > 0 || out.updated > 0) {
+          await syncOpenDetail();
+          await refresh();
+          notify(`${t('syncIdle')} · +${out.added} ~${out.updated}`);
+        } else if (!silent) {
+          notify(t('syncUpToDate'));
+        }
+      }
+      await refreshSyncStatus();
+    } catch (e) {
+      if (!silent) notify(String(e), true);
+      await refreshSyncStatus();
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [flushSave, syncOpenDetail, refresh, refreshSyncStatus, notify, t]);
+
+  const startupSyncedRef = useRef(false);
+  useEffect(() => {
+    if (startupSyncedRef.current) return;
+    startupSyncedRef.current = true;
+    api.getSyncStatus()
+      .then((status) => {
+        setSyncStatus(status);
+        if (status.configured) void runQuickSync(true);
+      })
+      .catch(() => {});
+  }, [runQuickSync]);
+
+  const updateRetention = useCallback(async (days: number) => {
+    try {
+      const purged = await api.setRecycleRetentionDays(days);
+      setRecycleRetention(days);
+      if (purged > 0) {
+        await refresh();
+        notify(t('recyclePurged').replace('{count}', String(purged)));
+      }
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }, [refresh, notify, t]);
 
   // 只轮询状态，不动表单，避免把正在输入的内容刷掉。
   useEffect(() => {
@@ -1271,6 +1402,29 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
             <div className="setting-row">
               <div><div className="setting-title">{t('recycleBin')}</div><div className="setting-desc">{stats?.deleted ?? 0} {t('records')}</div></div>
               <button type="button" onClick={() => setModal({ kind: 'recycle' })}><Trash2 size={14} />{t('recycleBin')}</button>
+            </div>
+            <div className="setting-row">
+              <div>
+                <div className="setting-title">{t('recycleAutoClean')}</div>
+                <div className="setting-desc">{t('recycleAutoCleanDesc')}</div>
+              </div>
+              <div className="segmented">
+                {([
+                  [0, t('recycleKeepForever')],
+                  [7, t('recycleDays7')],
+                  [30, t('recycleDays30')],
+                  [90, t('recycleDays90')],
+                ] as [number, string][]).map(([days, label]) => (
+                  <button
+                    key={days}
+                    type="button"
+                    className={recycleRetention === days ? 'active' : ''}
+                    onClick={() => void updateRetention(days)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
         </div>
@@ -1595,6 +1749,11 @@ export function DesktopApp({ lang, theme, onLang, onTheme }: Props) {
                 <button type="button" onClick={() => setModal(null)}><X size={17} /></button>
               </div>
             </div>
+            {recycleRetention > 0 && (
+              <p className="recycle-retention-tip">
+                {t('recycleAutoHint').replace('{days}', String(recycleRetention))}
+              </p>
+            )}
             {deleted.length === 0 ? <p>{t('noDeleted')}</p> : (
               <div className="deleted-list">
                 {deleted.map((record) => (

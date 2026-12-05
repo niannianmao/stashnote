@@ -3,7 +3,7 @@ import { exit, onBackButtonPress } from '@tauri-apps/api/app';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readFile, writeFile } from '@tauri-apps/plugin-fs';
 import {
-  ArrowLeft, AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp,
+  ArrowLeft, ArrowUpDown, AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp,
   Copy, Download, ExternalLink, Eye, EyeOff, Home, Info, Moon,
   MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
   Settings as SettingsIcon, SlidersHorizontal, Sun, Tag, Trash2, Upload, X, Cloud, RefreshCw,
@@ -11,12 +11,14 @@ import {
 import { api } from '../api';
 import { RecordEditor } from '../components/RecordEditor';
 import { TypeIcon } from '../components/TypeIcon';
+import { HighlightText } from '../components/HighlightText';
+import { NotePreview } from '../components/NotePreview';
 import {
   arr, base64ToBytes, bytesToBase64, copyText, EMPTY_SYNC, formatDate, getCredentials,
   htmlToText, makeTranslator, newCredential, normalizeSync, notePreview, openExternalUrl, str,
 } from '../shared';
 import type {
-  Lang, RecordInput, RecordType, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
+  Lang, RecordInput, RecordType, SortMode, StashRecord, Stats, SyncPreview, SyncSettings, SyncStatus, TagStat, Theme,
 } from '../types';
 import './mobile.css';
 
@@ -130,9 +132,14 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [filter, setFilter] = useState<'all' | RecordType>('all');
+  const [sortMode, setSortMode] = useState<SortMode>(() => {
+    const saved = localStorage.getItem('stashnote-sort');
+    return saved === 'created' || saved === 'title' ? saved : 'updated';
+  });
   const [activeTags, setActiveTags] = useState<string[]>([]);
   const [tagSearch, setTagSearch] = useState('');
   const [editingTag, setEditingTag] = useState<{ name: string; value: string } | null>(null);
+  const [recycleRetention, setRecycleRetention] = useState<number>(0);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [modal, setModal] = useState<Modal>(null);
@@ -325,6 +332,60 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     await applyPull(resolutions);
   }, [conflict, applyPull]);
 
+  const runQuickSync = useCallback(async (silent = false) => {
+    setSyncBusy(true);
+    try {
+      const out = await api.cloudQuickSync();
+      if (!out.configured) return;
+      if (out.conflicts > 0) {
+        if (!silent) {
+          const preview = await api.cloudPreview();
+          const choices: Record<string, string> = {};
+          for (const c of preview.conflicts) choices[c.id] = 'remote';
+          setConflict({ preview, choices });
+        } else {
+          notify(t('syncConflictPending'), true);
+        }
+      } else if (out.added > 0 || out.updated > 0) {
+        await refresh();
+        notify(`${t('syncIdle')} · +${out.added} ~${out.updated}`);
+      } else if (!silent) {
+        notify(t('syncUpToDate'));
+      }
+      await refreshSyncStatus();
+    } catch (e) {
+      if (!silent) notify(String(e), true);
+      await refreshSyncStatus();
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [refresh, refreshSyncStatus, notify, t]);
+
+  const startupSyncedRef = useRef(false);
+  useEffect(() => {
+    if (startupSyncedRef.current) return;
+    startupSyncedRef.current = true;
+    api.getSyncStatus()
+      .then((status) => {
+        setSyncStatus(status);
+        if (status.configured) void runQuickSync(true);
+      })
+      .catch(() => {});
+  }, [runQuickSync]);
+
+  const updateRetention = useCallback(async (days: number) => {
+    try {
+      const purged = await api.setRecycleRetentionDays(days);
+      setRecycleRetention(days);
+      if (purged > 0) {
+        await refresh();
+        notify(t('recyclePurged').replace('{count}', String(purged)));
+      }
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }, [refresh, notify, t]);
+
   const syncStatusText = useMemo(() => {
     if (!syncStatus) return '';
     if (!syncStatus.configured) return t('syncNotConfigured');
@@ -341,7 +402,12 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
 
   useEffect(() => {
     api.getDeviceId().then(setDeviceId).catch(() => {});
+    api.getRecycleRetentionDays().then(setRecycleRetention).catch(() => setRecycleRetention(0));
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem('stashnote-sort', sortMode);
+  }, [sortMode]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -771,12 +837,20 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
     }, 450);
   };
 
-  const visible = useMemo(
-    () => (activeTags.length > 0
+  const visible = useMemo(() => {
+    const filtered = activeTags.length > 0
       ? records.filter((r) => activeTags.every((tag) => r.tags.includes(tag)))
-      : records),
-    [records, activeTags],
-  );
+      : records;
+    const labelOf = (r: StashRecord) => (
+      r.type === 'account' ? (str(r.payload, 'site') || r.title || '') : (r.title || '')
+    );
+    return [...filtered].sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (sortMode === 'created') return b.created_at - a.created_at;
+      if (sortMode === 'title') return labelOf(a).localeCompare(labelOf(b));
+      return b.updated_at - a.updated_at;
+    });
+  }, [records, activeTags, sortMode]);
 
   const pinnedRecords = useMemo(() => visible.filter((r) => r.pinned), [visible]);
   const regularRecords = useMemo(() => visible.filter((r) => !r.pinned), [visible]);
@@ -840,7 +914,7 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
           </div>
           <div className="mobile-record-main">
             <div className="mobile-record-title-row">
-              <strong>{title}</strong>
+              <strong><HighlightText text={title} query={query} /></strong>
               {record.pinned && <Pin size={12} className="pinned-badge" />}
             </div>
             {isAccount && url ? (
@@ -870,7 +944,9 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
         </div>
 
         {!isAccount && snippet && (
-          <p className="mobile-note-preview">{snippet}</p>
+          <p className="mobile-note-preview">
+            <HighlightText text={snippet} query={query} />
+          </p>
         )}
 
         {isAccount && hasFilledCred && (
@@ -1036,7 +1112,12 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
             }}
           >
             {content ? (
-              <div className="detail-note-text">{content}</div>
+              <NotePreview
+                content={str(detail.payload, 'text') || htmlToText(str(detail.payload, 'html'))}
+                t={t}
+                onToggleTask={(next) => updatePayload({ text: next, html: '' })}
+                onCopied={notify}
+              />
             ) : (
               <div className="detail-note-empty">{t('emptyNoteBody')}</div>
             )}
@@ -1260,6 +1341,20 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
               </div>
             </div>
             <div className="mobile-head-actions">
+              {syncStatus?.configured && (
+                <button
+                  type="button"
+                  className={`icon-btn mobile-sync-btn ${syncBusy ? 'pushing' : syncStatus.status}`}
+                  title={t('quickSync')}
+                  disabled={syncBusy}
+                  onClick={() => void runQuickSync(false)}
+                >
+                  <RefreshCw size={17} className={syncBusy ? 'spin' : ''} />
+                  {(syncStatus.pending || syncStatus.status === 'failed' || syncStatus.status === 'pending_conflict') && (
+                    <span className={`sync-dot ${syncStatus.status === 'failed' || syncStatus.status === 'pending_conflict' ? 'error' : ''}`} />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 className="icon-btn"
@@ -1295,18 +1390,28 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
 
       {!detail && tab === 'home' && (
         <div className="mobile-sticky-filters">
-          <div className="mobile-search">
-            <Search size={16} />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('search')}
-            />
-            {query && (
-              <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label={t('clear')}>
-                <X size={15} />
-              </button>
-            )}
+          <div className="mobile-search-row">
+            <div className="mobile-search">
+              <Search size={16} />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('search')}
+              />
+              {query && (
+                <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label={t('clear')}>
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="mobile-sort-btn"
+              onClick={() => setSortMode((prev) => (prev === 'updated' ? 'created' : prev === 'created' ? 'title' : 'updated'))}
+            >
+              <ArrowUpDown size={14} />
+              <span>{sortMode === 'updated' ? t('sortUpdated') : sortMode === 'created' ? t('sortCreated') : t('sortTitle')}</span>
+            </button>
           </div>
 
           <div className="mobile-segmented" role="tablist">
@@ -1493,6 +1598,26 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
                 <span className="setting-badge">{stats?.deleted ?? 0}</span>
                 <ChevronRight size={16} className="row-trail" />
               </button>
+              <div className="mobile-setting-item mobile-retention-item">
+                <span>{t('recycleAutoClean')}</span>
+                <div className="setting-segment">
+                  {([
+                    [0, t('recycleKeepForever')],
+                    [7, t('recycleDays7')],
+                    [30, t('recycleDays30')],
+                    [90, t('recycleDays90')],
+                  ] as [number, string][]).map(([days, label]) => (
+                    <button
+                      key={days}
+                      type="button"
+                      className={recycleRetention === days ? 'active' : ''}
+                      onClick={() => void updateRetention(days)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <div className="mobile-setting-group">
@@ -1825,6 +1950,11 @@ export function MobileApp({ lang, theme, onLang, onTheme }: Props) {
             </button>
           ) : undefined}
         >
+          {recycleRetention > 0 && (
+            <p className="sheet-retention-tip">
+              {t('recycleAutoHint').replace('{days}', String(recycleRetention))}
+            </p>
+          )}
           {deleted.length === 0 ? (
             <p className="sheet-desc">{t('noDeleted')}</p>
           ) : (
